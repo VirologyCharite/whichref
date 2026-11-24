@@ -1,0 +1,22 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "whichref"
+version = "0.1.0"
+description = "Compare sequencing reads against a set of references"
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "MIT" }
+authors = [{ name = "Terry", email = "tcj25@cam.ac.uk" }]
+dependencies = ["polars"]
+
+[project.scripts]
+whichref = "whichref.cli.main:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/whichref"]
+
+[dependency-groups]
+dev = ["pytest"]
