@@ -8,6 +8,7 @@ import pytest
 from whichref.sam import (
     AlignmentRow,
     cigar_ref_span,
+    count_header_references,
     mate_number,
     parse_optional_fields,
     rows_from_bowtie2_sam,
@@ -16,6 +17,18 @@ from whichref.sam import (
 )
 
 HEADER = "@HD\tVN:1.6\tSO:unsorted\n"
+
+
+def test_count_header_references(tmp_path: Path) -> None:
+    sam_path = tmp_path / "test.sam"
+    sam_path.write_text(
+        "@HD\tVN:1.6\tSO:unsorted\n"
+        "@SQ\tSN:refA\tLN:100\n"
+        "@SQ\tSN:refB\tLN:200\n"
+        "@SQ\tSN:refC\tLN:300\n"
+        "read1\t0\trefA\t10\t255\t50M\t*\t0\t0\tACGT\tIIII\tAS:i:50\n"
+    )
+    assert count_header_references(sam_path) == 3
 
 
 @pytest.mark.parametrize(
@@ -50,7 +63,7 @@ def test_parse_optional_fields() -> None:
 
 
 def test_rows_from_bowtie2_sam(tmp_path: Path) -> None:
-    sam_path = tmp_path / "bowtie2.stdout"
+    sam_path = tmp_path / "bowtie2.sam"
     sam_path.write_text(
         HEADER
         + "read1\t0\trefA\t10\t255\t50M\t*\t0\t0\tACGT\tIIII\tAS:i:50\tXS:i:45\n"
@@ -79,7 +92,7 @@ def test_rows_from_bowtie2_sam(tmp_path: Path) -> None:
 
 
 def test_rows_from_bwa_mem_sam(tmp_path: Path) -> None:
-    sam_path = tmp_path / "bwa-mem.stdout"
+    sam_path = tmp_path / "bwa-mem.sam"
     sam_path.write_text(
         HEADER
         + "pair1\t97\trefB\t21\t0\t50M\t=\t101\t130\tACGT\tIIII\t"

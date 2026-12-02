@@ -50,6 +50,18 @@ def parse_optional_fields(fields: list[str]) -> dict[str, str]:
     return tags
 
 
+def count_header_references(sam_path: Path) -> int:
+    """Count @SQ header lines (one per reference sequence in the index)."""
+    count = 0
+    with sam_path.open() as handle:
+        for line in handle:
+            if line.startswith("@SQ"):
+                count += 1
+            elif not line.startswith("@"):
+                break
+    return count
+
+
 def iter_mapped_records(sam_path: Path) -> Iterator[tuple[list[str], int]]:
     with sam_path.open() as handle:
         for line in handle:

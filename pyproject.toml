@@ -10,7 +10,11 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Terry", email = "tcj25@cam.ac.uk" }]
-dependencies = ["polars"]
+dependencies = [
+    "polars",
+    "seaborn>=0.13.2",
+    "tomli-w>=1.2.0",
+]
 
 [project.scripts]
 whichref = "whichref.cli.main:main"

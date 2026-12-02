@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import TypedDict
 
 from whichref.aligners import ALIGNERS
 from whichref.sam import (
+    count_header_references,
     rows_from_bowtie2_sam,
     rows_from_bwa_mem_sam,
     write_assignments_parquet,
@@ -16,7 +18,19 @@ _SAM_PARSERS = {
 }
 
 
-class OutputDirectoryNotEmptyError(RuntimeError):
+class AlignerSummary(TypedDict):
+    rows: int
+    reads: int
+    references_matched: int
+    references_total: int
+    sam_path: Path
+    parquet_path: Path
+
+
+AlignResult = dict[str, AlignerSummary]
+
+
+class WorkingDirectoryNotEmptyError(RuntimeError):
     pass
 
 
@@ -31,15 +45,15 @@ def check_aligners_available(aligner_names: list[str]) -> dict[str, list[str]]:
     return missing
 
 
-def prepare_output_dir(output_dir: Path) -> None:
-    """Create output_dir, or require that it already be empty."""
-    if output_dir.exists():
-        if any(output_dir.iterdir()):
-            raise OutputDirectoryNotEmptyError(
-                f"output directory already exists and is not empty: {output_dir}"
+def prepare_working_dir(working_dir: Path) -> None:
+    """Create working_dir, or require that it already be empty."""
+    if working_dir.exists():
+        if any(working_dir.iterdir()):
+            raise WorkingDirectoryNotEmptyError(
+                f"working directory already exists and is not empty: {working_dir}"
             )
     else:
-        output_dir.mkdir(parents=True)
+        working_dir.mkdir(parents=True)
 
 
 def run_pipeline(
@@ -47,21 +61,22 @@ def run_pipeline(
     reference: Path,
     reads1: Path,
     reads2: Path | None,
-    output_dir: Path,
+    working_dir: Path,
     threads: int,
     threshold: float,
     build_args_overrides: dict[str, list[str]],
     match_args_overrides: dict[str, list[str]],
     threshold_overrides: dict[str, float],
-) -> None:
+) -> AlignResult:
     resolved_threads = resolve_thread_count(threads)
-    alignments_dir = output_dir / "alignments"
+    alignments_dir = working_dir / "alignments"
     alignments_dir.mkdir(parents=True, exist_ok=True)
 
+    result: AlignResult = {}
     for name in aligner_names:
         aligner = ALIGNERS[name]()
 
-        index_dir = output_dir / "index" / name
+        index_dir = working_dir / "index" / name
         index_dir.mkdir(parents=True, exist_ok=True)
         build_args = build_args_overrides.get(name, aligner.default_build_args)
         index_prefix = aligner.build_index(
@@ -78,7 +93,7 @@ def run_pipeline(
             match_args_overrides.get(name), aligner_threshold
         )
 
-        sam_path = alignments_dir / f"{name}.stdout"
+        sam_path = alignments_dir / f"{name}.sam"
         stderr_path = alignments_dir / f"{name}.stderr"
         aligner.align(
             index_prefix,
@@ -94,9 +109,16 @@ def run_pipeline(
         parquet_path = alignments_dir / f"{name}.parquet"
         write_assignments_parquet(rows, parquet_path)
 
+        total_references = count_header_references(sam_path)
         reads = {row.read_id for row in rows}
         references = {row.reference for row in rows}
-        print(
-            f"{name}: {len(rows)} rows, {len(reads)} reads, "
-            f"{len(references)} references -> {parquet_path}"
-        )
+        result[name] = {
+            "rows": len(rows),
+            "reads": len(reads),
+            "references_matched": len(references),
+            "references_total": total_references,
+            "sam_path": sam_path,
+            "parquet_path": parquet_path,
+        }
+
+    return result
