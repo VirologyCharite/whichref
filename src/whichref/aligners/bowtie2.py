@@ -20,17 +20,15 @@ class Bowtie2Aligner(Aligner):
     def default_match_args(self) -> list[str]:
         return ["--local", "--no-unal", "--all"]
 
-    def build_index(
+    def build_index_command(
         self,
         reference_fasta: Path,
         index_dir: Path,
         build_args: list[str],
         threads: int,
-        stdout_path: Path,
-        stderr_path: Path,
-    ) -> Path:
+    ) -> tuple[list[str], Path]:
         index_prefix = index_dir / "index"
-        self._run(
+        return (
             [
                 "bowtie2-build",
                 "--threads",
@@ -39,25 +37,27 @@ class Bowtie2Aligner(Aligner):
                 str(reference_fasta),
                 str(index_prefix),
             ],
-            stdout_path,
-            stderr_path,
+            index_prefix,
         )
-        return index_prefix
 
-    def align(
+    def align_command(
         self,
         index_prefix: Path,
         reads1: Path,
         reads2: Path | None,
-        sam_path: Path,
-        stderr_path: Path,
         match_args: list[str],
         threads: int,
-    ) -> Path:
-        args = ["bowtie2", "-p", str(threads), *match_args, "-x", str(index_prefix)]
+    ) -> list[str]:
+        args = [
+            "bowtie2",
+            "--threads",
+            str(threads),
+            *match_args,
+            "-x",
+            str(index_prefix),
+        ]
         if reads2 is not None:
             args += ["-1", str(reads1), "-2", str(reads2)]
         else:
             args += ["-U", str(reads1)]
-        self._run(args, sam_path, stderr_path)
-        return sam_path
+        return args

@@ -62,6 +62,41 @@ def count_header_references(sam_path: Path) -> int:
     return count
 
 
+def read_header_reference_names(sam_path: Path) -> list[str]:
+    """Return every reference name (@SQ SN:) declared in the SAM header."""
+    names: list[str] = []
+    with sam_path.open() as handle:
+        for line in handle:
+            if line.startswith("@SQ"):
+                for field in line.rstrip("\n").split("\t")[1:]:
+                    if field.startswith("SN:"):
+                        names.append(field[3:])
+                        break
+            elif not line.startswith("@"):
+                break
+    return names
+
+
+def read_header_reference_lengths(sam_path: Path) -> dict[str, int]:
+    """Return each reference's length (@SQ LN:) declared in the SAM header."""
+    lengths: dict[str, int] = {}
+    with sam_path.open() as handle:
+        for line in handle:
+            if line.startswith("@SQ"):
+                name: str | None = None
+                length: int | None = None
+                for field in line.rstrip("\n").split("\t")[1:]:
+                    if field.startswith("SN:"):
+                        name = field[3:]
+                    elif field.startswith("LN:"):
+                        length = int(field[3:])
+                if name is not None and length is not None:
+                    lengths[name] = length
+            elif not line.startswith("@"):
+                break
+    return lengths
+
+
 def iter_mapped_records(sam_path: Path) -> Iterator[tuple[list[str], int]]:
     with sam_path.open() as handle:
         for line in handle:

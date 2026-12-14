@@ -10,6 +10,7 @@ import pytest
 from whichref.pipeline import (
     WorkingDirectoryNotEmptyError,
     check_aligners_available,
+    plan_pipeline,
     prepare_working_dir,
     run_pipeline,
 )
@@ -60,6 +61,69 @@ def test_check_aligners_available_empty_when_found(
     assert missing == {}
 
 
+def test_plan_pipeline_does_not_touch_disk(tmp_path: Path) -> None:
+    reference = tmp_path / "ref.fasta"
+    reads1 = tmp_path / "reads1.fastq"
+    reads2 = tmp_path / "reads2.fastq"
+    working_dir = tmp_path / "out"
+
+    plan = plan_pipeline(
+        aligner_names=["bowtie2", "bwa-mem"],
+        reference=reference,
+        reads1=reads1,
+        reads2=reads2,
+        working_dir=working_dir,
+        threads=4,
+        build_args_overrides={},
+        match_args_overrides={},
+        threshold_overrides={"bwa-mem": 0.5},
+    )
+
+    assert not working_dir.exists()
+    assert plan["bowtie2"]["build_command"] == [
+        "bowtie2-build",
+        "--threads",
+        "4",
+        str(reference),
+        str(working_dir / "index" / "bowtie2" / "index"),
+    ]
+    assert plan["bowtie2"]["align_command"] == [
+        "bowtie2",
+        "--threads",
+        "4",
+        "--local",
+        "--no-unal",
+        "--all",
+        "-x",
+        str(working_dir / "index" / "bowtie2" / "index"),
+        "-1",
+        str(reads1),
+        "-2",
+        str(reads2),
+    ]
+    assert plan["bwa-mem"]["build_command"] == [
+        "bwa",
+        "index",
+        "-p",
+        str(working_dir / "index" / "bwa-mem" / "index"),
+        str(reference),
+    ]
+    assert plan["bwa-mem"]["align_command"] == [
+        "bwa",
+        "mem",
+        "-t",
+        "4",
+        "-h",
+        "1000",
+        "-u",
+        "-z",
+        "0.5",
+        str(working_dir / "index" / "bwa-mem" / "index"),
+        str(reads1),
+        str(reads2),
+    ]
+
+
 @requires_bowtie2
 @requires_bwa
 def test_run_pipeline_end_to_end(tmp_path: Path) -> None:
@@ -82,10 +146,9 @@ def test_run_pipeline_end_to_end(tmp_path: Path) -> None:
         reads2=None,
         working_dir=working_dir,
         threads=1,
-        threshold=0.9,
         build_args_overrides={},
         match_args_overrides={},
-        threshold_overrides={},
+        threshold_overrides={"bwa-mem": 0.9},
     )
 
     assert set(result) == {"bowtie2", "bwa-mem"}

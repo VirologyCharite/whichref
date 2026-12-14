@@ -6,8 +6,16 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from whichref.clustering import CLUSTER_METHODS, DEFAULT_CLUSTER_METHOD, run_clustering
+from whichref.metadata import load_reference_metadata
 from whichref.params import write_params_toml
 from whichref.report import write_cluster_report
+
+
+def _existing_file(value: str) -> Path:
+    path = Path(value)
+    if not path.is_file():
+        raise argparse.ArgumentTypeError(f"file not found: {path}")
+    return path
 
 
 def _fraction(value: str) -> float:
@@ -63,13 +71,32 @@ def add_cluster_subcommand(subparsers: argparse._SubParsersAction) -> None:
         ),
     )
     parser.add_argument(
-        "--jaccard-drop-if-lte-threshold",
-        type=_fraction,
-        default=0.5,
+        "--no-cluster-subtract",
+        dest="cluster_subtract",
+        action="store_false",
+        default=True,
         help=(
-            "Stop scanning smaller references once even their best-possible "
-            "Jaccard similarity (an upper bound from read counts alone) is "
-            "<= this value. Default: 0.5."
+            "Once a cluster is formed, its reads are by default subtracted "
+            "from references not yet clustered, so reads already explained "
+            "by an earlier cluster don't also count for a later one. Pass "
+            "this flag to disable that and cluster on the raw read sets."
+        ),
+    )
+    parser.add_argument(
+        "--quiet",
+        action="store_true",
+        default=False,
+        help="Suppress progress and summary output (errors are still shown).",
+    )
+    parser.add_argument(
+        "--reference-metadata",
+        type=_existing_file,
+        help=(
+            "TSV file: first column is the reference id (matching the "
+            "FASTA/SAM name, i.e. up to the first space); remaining "
+            "header-named columns are added as extra columns, right after "
+            "the reference, in any cluster table that has a matching "
+            "reference."
         ),
     )
     parser.set_defaults(func=run_cluster)
@@ -77,14 +104,6 @@ def add_cluster_subcommand(subparsers: argparse._SubParsersAction) -> None:
 
 def run_cluster(args: argparse.Namespace) -> None:
     started_at = datetime.now(UTC)
-    if args.jaccard_drop_if_lte_threshold > args.jaccard_merge_if_gte_threshold:
-        print(
-            "error: --jaccard-drop-if-lte-threshold must be <= "
-            "--jaccard-merge-if-gte-threshold",
-            file=sys.stderr,
-        )
-        raise SystemExit(1)
-
     alignments_dir = args.working_dir / "alignments"
     if not alignments_dir.is_dir():
         print(
@@ -102,6 +121,14 @@ def run_cluster(args: argparse.Namespace) -> None:
         )
         raise SystemExit(1)
 
+    metadata: dict[str, dict[str, str]] = {}
+    metadata_columns: list[str] = []
+    metadata_is_numeric: dict[str, bool] = {}
+    if args.reference_metadata is not None:
+        metadata, metadata_columns, metadata_is_numeric = load_reference_metadata(
+            args.reference_metadata
+        )
+
     clusters_dir = args.working_dir / "clusters"
     result = run_clustering(
         aligner_names=aligner_names,
@@ -109,22 +136,40 @@ def run_cluster(args: argparse.Namespace) -> None:
         clusters_dir=clusters_dir,
         cluster_method=args.cluster_method,
         merge_threshold=args.jaccard_merge_if_gte_threshold,
-        drop_threshold=args.jaccard_drop_if_lte_threshold,
+        subtract=args.cluster_subtract,
+        quiet=args.quiet,
     )
 
-    for name, summary in result.items():
-        print(
-            f"{name}: {summary['references']} references -> "
-            f"{summary['clusters']} clusters -> {summary['parquet_path']}"
-        )
-        for detail in summary["details"]:
-            members = ", ".join(
-                f"{member['reference']} ({member['read_count']} reads)"
-                for member in detail["members"]
+    if not args.quiet:
+        for name, summary in result.items():
+            print(
+                f"{name}: {summary['references']} references -> "
+                f"{summary['clusters']} clusters -> {summary['parquet_path']}"
             )
-            print(f"  cluster {detail['cluster_id']}: {members}")
+            for detail in summary["details"]:
+                members = ", ".join(
+                    f"{member['reference']} ({member['read_count']} reads)"
+                    for member in detail["members"]
+                )
+                print(f"  cluster {detail['cluster_id']}: {members}")
+            if summary["zero_after_subtraction"]:
+                print(
+                    f"  {len(summary['zero_after_subtraction'])} references "
+                    "with zero reads after subtraction"
+                )
+            if summary["unmatched"]:
+                print(
+                    f"  {len(summary['unmatched'])} references with no "
+                    "matching reads"
+                )
 
-    write_cluster_report(result, clusters_dir / "index.html")
+    write_cluster_report(
+        result,
+        clusters_dir / "index.html",
+        metadata=metadata,
+        metadata_columns=metadata_columns,
+        metadata_is_numeric=metadata_is_numeric,
+    )
     write_params_toml(
         command=["whichref", *sys.argv[1:]],
         parameters={

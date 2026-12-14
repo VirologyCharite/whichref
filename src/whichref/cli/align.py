@@ -11,10 +11,13 @@ from whichref.params import write_params_toml
 from whichref.pipeline import (
     WorkingDirectoryNotEmptyError,
     check_aligners_available,
+    plan_pipeline,
     prepare_working_dir,
     run_pipeline,
 )
 from whichref.report import write_align_report
+
+DEFAULT_THRESHOLD = 0.9
 
 _PER_ALIGNER_THRESHOLD_FLAGS = {"bwa-mem": "bwa_mem_threshold"}
 _PER_ALIGNER_BUILD_ARGS_FLAGS = {
@@ -113,18 +116,13 @@ def add_align_subcommand(subparsers: argparse._SubParsersAction) -> None:
         ),
     )
     parser.add_argument(
-        "--threshold",
-        type=_threshold,
-        default=0.9,
-        help=(
-            "Score-ratio in (0.1, 1.0] above which a reference tie is kept. "
-            "Default: 0.9."
-        ),
-    )
-    parser.add_argument(
         "--bwa-mem-threshold",
         type=_threshold,
-        help="Threshold for bwa-mem (its '-z'), overriding --threshold.",
+        default=DEFAULT_THRESHOLD,
+        help=(
+            "Score-ratio in (0.1, 1.0] above which a reference tie is kept "
+            f"for bwa-mem (its '-z'). Default: {DEFAULT_THRESHOLD}."
+        ),
     )
     parser.add_argument(
         "--bowtie2-build-args",
@@ -146,10 +144,48 @@ def add_align_subcommand(subparsers: argparse._SubParsersAction) -> None:
         type=_parse_arg_string,
         help="Arguments passed to 'bwa mem' for alignment, overriding the default.",
     )
+    parser.add_argument(
+        "-n",
+        "--dry-run",
+        action="store_true",
+        help="Print the commands that would be run, without running them.",
+    )
     parser.set_defaults(func=run_align)
 
 
 def run_align(args: argparse.Namespace) -> None:
+    build_args_overrides: dict[str, list[str]] = {}
+    match_args_overrides: dict[str, list[str]] = {}
+    threshold_overrides: dict[str, float] = {}
+    for name in args.aligners:
+        build_flag = _PER_ALIGNER_BUILD_ARGS_FLAGS.get(name)
+        if build_flag is not None and getattr(args, build_flag) is not None:
+            build_args_overrides[name] = getattr(args, build_flag)
+        match_flag = _PER_ALIGNER_MATCH_ARGS_FLAGS.get(name)
+        if match_flag is not None and getattr(args, match_flag) is not None:
+            match_args_overrides[name] = getattr(args, match_flag)
+        threshold_flag = _PER_ALIGNER_THRESHOLD_FLAGS.get(name)
+        if threshold_flag is not None and getattr(args, threshold_flag) is not None:
+            threshold_overrides[name] = getattr(args, threshold_flag)
+
+    if args.dry_run:
+        plan = plan_pipeline(
+            aligner_names=args.aligners,
+            reference=args.reference,
+            reads1=args.reads1,
+            reads2=args.reads2,
+            working_dir=args.working_dir,
+            threads=args.threads,
+            build_args_overrides=build_args_overrides,
+            match_args_overrides=match_args_overrides,
+            threshold_overrides=threshold_overrides,
+        )
+        for name, commands in plan.items():
+            print(f"{name}:")
+            print(f"  {shlex.join(commands['build_command'])}")
+            print(f"  {shlex.join(commands['align_command'])}")
+        return
+
     started_at = datetime.now(UTC)
     missing = check_aligners_available(args.aligners)
     if missing:
@@ -167,20 +203,6 @@ def run_align(args: argparse.Namespace) -> None:
         print(f"error: {error}", file=sys.stderr)
         raise SystemExit(1) from error
 
-    build_args_overrides: dict[str, list[str]] = {}
-    match_args_overrides: dict[str, list[str]] = {}
-    threshold_overrides: dict[str, float] = {}
-    for name in args.aligners:
-        build_flag = _PER_ALIGNER_BUILD_ARGS_FLAGS.get(name)
-        if build_flag is not None and getattr(args, build_flag) is not None:
-            build_args_overrides[name] = getattr(args, build_flag)
-        match_flag = _PER_ALIGNER_MATCH_ARGS_FLAGS.get(name)
-        if match_flag is not None and getattr(args, match_flag) is not None:
-            match_args_overrides[name] = getattr(args, match_flag)
-        threshold_flag = _PER_ALIGNER_THRESHOLD_FLAGS.get(name)
-        if threshold_flag is not None and getattr(args, threshold_flag) is not None:
-            threshold_overrides[name] = getattr(args, threshold_flag)
-
     result = run_pipeline(
         aligner_names=args.aligners,
         reference=args.reference,
@@ -188,7 +210,6 @@ def run_align(args: argparse.Namespace) -> None:
         reads2=args.reads2,
         working_dir=args.working_dir,
         threads=args.threads,
-        threshold=args.threshold,
         build_args_overrides=build_args_overrides,
         match_args_overrides=match_args_overrides,
         threshold_overrides=threshold_overrides,

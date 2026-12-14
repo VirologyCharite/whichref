@@ -35,12 +35,32 @@ class Aligner(ABC):
         ]
 
     def resolve_match_args(
-        self, override: list[str] | None, threshold: float
+        self, override: list[str] | None, threshold: float | None
     ) -> list[str]:
         """Combine a user override (or the default) with any derived args."""
         return list(override) if override is not None else list(self.default_match_args)
 
     @abstractmethod
+    def build_index_command(
+        self,
+        reference_fasta: Path,
+        index_dir: Path,
+        build_args: list[str],
+        threads: int,
+    ) -> tuple[list[str], Path]:
+        """Return the index-build command and the index prefix it would produce."""
+
+    @abstractmethod
+    def align_command(
+        self,
+        index_prefix: Path,
+        reads1: Path,
+        reads2: Path | None,
+        match_args: list[str],
+        threads: int,
+    ) -> list[str]:
+        """Return the command that would align reads against index_prefix."""
+
     def build_index(
         self,
         reference_fasta: Path,
@@ -51,8 +71,12 @@ class Aligner(ABC):
         stderr_path: Path,
     ) -> Path:
         """Build an index under index_dir and return its prefix path."""
+        command, index_prefix = self.build_index_command(
+            reference_fasta, index_dir, build_args, threads
+        )
+        self._run(command, stdout_path, stderr_path)
+        return index_prefix
 
-    @abstractmethod
     def align(
         self,
         index_prefix: Path,
@@ -64,6 +88,9 @@ class Aligner(ABC):
         threads: int,
     ) -> Path:
         """Align reads against index_prefix, writing SAM output to sam_path."""
+        command = self.align_command(index_prefix, reads1, reads2, match_args, threads)
+        self._run(command, sam_path, stderr_path)
+        return sam_path
 
     @staticmethod
     def _run(args: list[str], stdout_path: Path, stderr_path: Path) -> None:

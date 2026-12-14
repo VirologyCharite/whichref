@@ -30,6 +30,14 @@ class AlignerSummary(TypedDict):
 AlignResult = dict[str, AlignerSummary]
 
 
+class AlignerCommands(TypedDict):
+    build_command: list[str]
+    align_command: list[str]
+
+
+PlanResult = dict[str, AlignerCommands]
+
+
 class WorkingDirectoryNotEmptyError(RuntimeError):
     pass
 
@@ -56,6 +64,42 @@ def prepare_working_dir(working_dir: Path) -> None:
         working_dir.mkdir(parents=True)
 
 
+def plan_pipeline(
+    aligner_names: list[str],
+    reference: Path,
+    reads1: Path,
+    reads2: Path | None,
+    working_dir: Path,
+    threads: int,
+    build_args_overrides: dict[str, list[str]],
+    match_args_overrides: dict[str, list[str]],
+    threshold_overrides: dict[str, float],
+) -> PlanResult:
+    """Return the commands run_pipeline would run, without running them."""
+    resolved_threads = resolve_thread_count(threads)
+
+    result: PlanResult = {}
+    for name in aligner_names:
+        aligner = ALIGNERS[name]()
+
+        index_dir = working_dir / "index" / name
+        build_args = build_args_overrides.get(name, aligner.default_build_args)
+        build_command, index_prefix = aligner.build_index_command(
+            reference, index_dir, build_args, resolved_threads
+        )
+
+        match_args = aligner.resolve_match_args(
+            match_args_overrides.get(name), threshold_overrides.get(name)
+        )
+        align_command = aligner.align_command(
+            index_prefix, reads1, reads2, match_args, resolved_threads
+        )
+
+        result[name] = {"build_command": build_command, "align_command": align_command}
+
+    return result
+
+
 def run_pipeline(
     aligner_names: list[str],
     reference: Path,
@@ -63,7 +107,6 @@ def run_pipeline(
     reads2: Path | None,
     working_dir: Path,
     threads: int,
-    threshold: float,
     build_args_overrides: dict[str, list[str]],
     match_args_overrides: dict[str, list[str]],
     threshold_overrides: dict[str, float],
@@ -88,9 +131,8 @@ def run_pipeline(
             index_dir / "build.stderr",
         )
 
-        aligner_threshold = threshold_overrides.get(name, threshold)
         match_args = aligner.resolve_match_args(
-            match_args_overrides.get(name), aligner_threshold
+            match_args_overrides.get(name), threshold_overrides.get(name)
         )
 
         sam_path = alignments_dir / f"{name}.sam"

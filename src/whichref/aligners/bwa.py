@@ -21,22 +21,20 @@ class BwaMemAligner(Aligner):
         return ["-h", "1000", "-u"]
 
     def resolve_match_args(
-        self, override: list[str] | None, threshold: float
+        self, override: list[str] | None, threshold: float | None
     ) -> list[str]:
         args = super().resolve_match_args(override, threshold)
         return [*args, "-z", str(threshold)]
 
-    def build_index(
+    def build_index_command(
         self,
         reference_fasta: Path,
         index_dir: Path,
         build_args: list[str],
         threads: int,
-        stdout_path: Path,
-        stderr_path: Path,
-    ) -> Path:
+    ) -> tuple[list[str], Path]:
         index_prefix = index_dir / "index"
-        self._run(
+        return (
             [
                 "bwa",
                 "index",
@@ -45,21 +43,17 @@ class BwaMemAligner(Aligner):
                 str(index_prefix),
                 str(reference_fasta),
             ],
-            stdout_path,
-            stderr_path,
+            index_prefix,
         )
-        return index_prefix
 
-    def align(
+    def align_command(
         self,
         index_prefix: Path,
         reads1: Path,
         reads2: Path | None,
-        sam_path: Path,
-        stderr_path: Path,
         match_args: list[str],
         threads: int,
-    ) -> Path:
+    ) -> list[str]:
         args = [
             "bwa",
             "mem",
@@ -71,8 +65,7 @@ class BwaMemAligner(Aligner):
         ]
         if reads2 is not None:
             args.append(str(reads2))
-        self._run(args, sam_path, stderr_path)
-        return sam_path
+        return args
 
 
 class _UnimplementedBwaAligner(Aligner):
@@ -86,27 +79,23 @@ class _UnimplementedBwaAligner(Aligner):
     def default_match_args(self) -> list[str]:
         return []
 
-    def build_index(
+    def build_index_command(
         self,
         reference_fasta: Path,
         index_dir: Path,
         build_args: list[str],
         threads: int,
-        stdout_path: Path,
-        stderr_path: Path,
-    ) -> Path:
+    ) -> tuple[list[str], Path]:
         raise NotImplementedError(f"{self.name} is not implemented yet")
 
-    def align(
+    def align_command(
         self,
         index_prefix: Path,
         reads1: Path,
         reads2: Path | None,
-        sam_path: Path,
-        stderr_path: Path,
         match_args: list[str],
         threads: int,
-    ) -> Path:
+    ) -> list[str]:
         raise NotImplementedError(f"{self.name} is not implemented yet")
 
 

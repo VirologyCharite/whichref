@@ -141,8 +141,7 @@ def test_default_threads_and_threshold(
         ]
     )
     assert args.threads == 1
-    assert args.threshold == 0.9
-    assert args.bwa_mem_threshold is None
+    assert args.bwa_mem_threshold == 0.9
 
 
 @pytest.mark.parametrize("threads", [-2, 0, 4])
@@ -181,7 +180,7 @@ def test_invalid_threshold_rejected(
                 str(reads1),
                 "--working-dir",
                 str(tmp_path / "out"),
-                "--threshold",
+                "--bwa-mem-threshold",
                 value,
             ]
         )
@@ -201,11 +200,80 @@ def test_valid_threshold_boundaries_accepted(
             str(reads1),
             "--working-dir",
             str(tmp_path / "out"),
-            "--threshold",
+            "--bwa-mem-threshold",
             value,
         ]
     )
-    assert args.threshold == float(value)
+    assert args.bwa_mem_threshold == float(value)
+
+
+def test_dry_run_default_false(
+    reference_and_reads: tuple[Path, Path], tmp_path: Path
+) -> None:
+    reference, reads1 = reference_and_reads
+    args = build_parser().parse_args(
+        [
+            "align",
+            "--reference",
+            str(reference),
+            "--reads1",
+            str(reads1),
+            "--working-dir",
+            str(tmp_path / "out"),
+        ]
+    )
+    assert args.dry_run is False
+
+
+@pytest.mark.parametrize("flag", ["-n", "--dry-run"])
+def test_dry_run_flag_parsed(
+    reference_and_reads: tuple[Path, Path], tmp_path: Path, flag: str
+) -> None:
+    reference, reads1 = reference_and_reads
+    args = build_parser().parse_args(
+        [
+            "align",
+            "--reference",
+            str(reference),
+            "--reads1",
+            str(reads1),
+            "--working-dir",
+            str(tmp_path / "out"),
+            flag,
+        ]
+    )
+    assert args.dry_run is True
+
+
+def test_dry_run_prints_commands_without_creating_working_dir(
+    reference_and_reads: tuple[Path, Path],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    reference, reads1 = reference_and_reads
+    working_dir = tmp_path / "out"
+    args = build_parser().parse_args(
+        [
+            "align",
+            "--reference",
+            str(reference),
+            "--reads1",
+            str(reads1),
+            "--working-dir",
+            str(working_dir),
+            "--aligners",
+            "bowtie2",
+            "--dry-run",
+        ]
+    )
+    run_align(args)
+
+    output = capsys.readouterr().out
+    assert "bowtie2:" in output
+    assert "bowtie2-build" in output
+    assert "-x" in output
+    assert str(reads1) in output
+    assert not working_dir.exists()
 
 
 def test_bwa_mem_threshold_override(
@@ -300,7 +368,7 @@ def test_run_align_writes_html_report(
     assert document["command"] == f"whichref {' '.join(argv)}"
     assert document["parameters"]["reference"] == str(reference)
     assert document["parameters"]["reads1"] == str(reads1)
-    assert document["parameters"]["threshold"] == 0.9
+    assert document["parameters"]["bwa_mem_threshold"] == 0.9
 
     timing = document["timing"]
     assert timing["started_at"] <= timing["finished_at"]
