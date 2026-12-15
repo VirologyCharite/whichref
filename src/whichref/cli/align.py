@@ -7,27 +7,22 @@ from datetime import UTC, datetime
 from pathlib import Path
 
 from whichref.aligners import ALIGNERS, DEFAULT_ALIGNERS
+from whichref.aligners.base import ReadGroup
 from whichref.params import write_params_toml
 from whichref.pipeline import (
-    WorkingDirectoryNotEmptyError,
+    DownstreamOutputsExistError,
+    IndexNotBuiltError,
+    InputCollisionError,
+    OutputExistsError,
+    ReadsUnit,
+    align_units,
     check_aligners_available,
-    plan_pipeline,
-    prepare_working_dir,
-    run_pipeline,
+    check_samtools_available,
+    plan_align,
+    validate_align_request,
 )
-from whichref.report import write_align_report
 
 DEFAULT_THRESHOLD = 0.9
-
-_PER_ALIGNER_THRESHOLD_FLAGS = {"bwa-mem": "bwa_mem_threshold"}
-_PER_ALIGNER_BUILD_ARGS_FLAGS = {
-    "bowtie2": "bowtie2_build_args",
-    "bwa-mem": "bwa_index_args",
-}
-_PER_ALIGNER_MATCH_ARGS_FLAGS = {
-    "bowtie2": "bowtie2_match_args",
-    "bwa-mem": "bwa_mem_match_args",
-}
 
 
 def _existing_file(value: str) -> Path:
@@ -35,6 +30,10 @@ def _existing_file(value: str) -> Path:
     if not path.is_file():
         raise argparse.ArgumentTypeError(f"file not found: {path}")
     return path
+
+
+def _existing_file_list(value: str) -> list[Path]:
+    return [_existing_file(item.strip()) for item in value.split(",") if item.strip()]
 
 
 def _parse_aligners(value: str) -> list[str]:
@@ -64,37 +63,87 @@ def _threshold(value: str) -> float:
     return number
 
 
+def _read_group(value: str) -> ReadGroup:
+    tags: ReadGroup = []
+    for entry in value.split(","):
+        entry = entry.strip()
+        if not entry:
+            continue
+        tag, sep, tag_value = entry.partition(":")
+        tag = tag.strip()
+        tag_value = tag_value.strip()
+        if not sep or not tag or not tag_value:
+            raise argparse.ArgumentTypeError(
+                f"invalid --read-group entry (expected TAG:VALUE): {entry}"
+            )
+        tags.append((tag, tag_value))
+    if not any(tag == "ID" for tag, _ in tags):
+        raise argparse.ArgumentTypeError(
+            "--read-group must include an ID:<value> entry"
+        )
+    return tags
+
+
+def _build_units(
+    reads1: list[Path], reads2: list[Path], reads: list[Path]
+) -> list[ReadsUnit]:
+    if bool(reads1) != bool(reads2):
+        raise ValueError("--reads1 and --reads2 must both be given, or neither")
+    if reads1 and len(reads1) != len(reads2):
+        raise ValueError(
+            f"--reads1 ({len(reads1)} file(s)) and --reads2 ({len(reads2)} "
+            "file(s)) must list the same number of files, in corresponding order"
+        )
+    units = [ReadsUnit(r1, r2) for r1, r2 in zip(reads1, reads2)]
+    units += [ReadsUnit(r) for r in reads]
+    if not units:
+        raise ValueError(
+            "no input files given (use --reads1/--reads2 and/or --reads)"
+        )
+    return units
+
+
 def add_align_subcommand(subparsers: argparse._SubParsersAction) -> None:
     parser = subparsers.add_parser(
         "align",
-        help="Build indexes and align reads against reference sequences.",
-        description="Build indexes and align reads against reference sequences.",
-    )
-    parser.add_argument(
-        "--reference",
-        required=True,
-        type=_existing_file,
-        help="FASTA file containing reference sequences.",
-    )
-    parser.add_argument(
-        "--reads1",
-        required=True,
-        type=_existing_file,
-        help="FASTQ file of reads (single-end, or R1 of a paired-end run).",
-    )
-    parser.add_argument(
-        "--reads2",
-        type=_existing_file,
-        help="FASTQ file of R2 reads, for a paired-end run.",
+        help="Align reads against an index already built by 'whichref index'.",
+        description="Align reads against an index already built by 'whichref index'.",
     )
     parser.add_argument(
         "--working-dir",
         required=True,
         type=Path,
-        help=(
-            "Directory for indexes and alignment output. Created if missing; "
-            "must be empty if it already exists."
-        ),
+        help="Directory already containing an index built by 'whichref index'.",
+    )
+    parser.add_argument(
+        "--reads1",
+        type=_existing_file_list,
+        action="extend",
+        default=[],
+        help="FASTQ file(s) of R1 reads, for paired-end runs. Comma-separated "
+        "and/or repeatable. Must pair up, in order, with --reads2.",
+    )
+    parser.add_argument(
+        "--reads2",
+        type=_existing_file_list,
+        action="extend",
+        default=[],
+        help="FASTQ file(s) of R2 reads, matching --reads1 in order and count.",
+    )
+    parser.add_argument(
+        "--reads",
+        type=_existing_file_list,
+        action="extend",
+        default=[],
+        help="FASTQ file(s) of single-end reads. Comma-separated and/or "
+        "repeatable.",
+    )
+    parser.add_argument(
+        "--read-group",
+        type=_read_group,
+        help="Read group for every file given in this invocation, as "
+        "comma-separated TAG:VALUE pairs, e.g. "
+        "'ID:lane1,SM:sample1,LB:lib1,PL:ILLUMINA'. Must include ID.",
     )
     parser.add_argument(
         "--aligners",
@@ -125,24 +174,19 @@ def add_align_subcommand(subparsers: argparse._SubParsersAction) -> None:
         ),
     )
     parser.add_argument(
-        "--bowtie2-build-args",
-        type=_parse_arg_string,
-        help="Extra arguments passed to 'bowtie2-build'.",
-    )
-    parser.add_argument(
         "--bowtie2-match-args",
         type=_parse_arg_string,
         help="Arguments passed to 'bowtie2' for alignment, overriding the default.",
     )
     parser.add_argument(
-        "--bwa-index-args",
-        type=_parse_arg_string,
-        help="Extra arguments passed to 'bwa index'.",
-    )
-    parser.add_argument(
         "--bwa-mem-match-args",
         type=_parse_arg_string,
         help="Arguments passed to 'bwa mem' for alignment, overriding the default.",
+    )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite a per-file output that already exists.",
     )
     parser.add_argument(
         "-n",
@@ -153,14 +197,23 @@ def add_align_subcommand(subparsers: argparse._SubParsersAction) -> None:
     parser.set_defaults(func=run_align)
 
 
+_PER_ALIGNER_THRESHOLD_FLAGS = {"bwa-mem": "bwa_mem_threshold"}
+_PER_ALIGNER_MATCH_ARGS_FLAGS = {
+    "bowtie2": "bowtie2_match_args",
+    "bwa-mem": "bwa_mem_match_args",
+}
+
+
 def run_align(args: argparse.Namespace) -> None:
-    build_args_overrides: dict[str, list[str]] = {}
+    try:
+        units = _build_units(args.reads1, args.reads2, args.reads)
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        raise SystemExit(1) from error
+
     match_args_overrides: dict[str, list[str]] = {}
     threshold_overrides: dict[str, float] = {}
     for name in args.aligners:
-        build_flag = _PER_ALIGNER_BUILD_ARGS_FLAGS.get(name)
-        if build_flag is not None and getattr(args, build_flag) is not None:
-            build_args_overrides[name] = getattr(args, build_flag)
         match_flag = _PER_ALIGNER_MATCH_ARGS_FLAGS.get(name)
         if match_flag is not None and getattr(args, match_flag) is not None:
             match_args_overrides[name] = getattr(args, match_flag)
@@ -169,21 +222,29 @@ def run_align(args: argparse.Namespace) -> None:
             threshold_overrides[name] = getattr(args, threshold_flag)
 
     if args.dry_run:
-        plan = plan_pipeline(
+        plan = plan_align(
             aligner_names=args.aligners,
-            reference=args.reference,
-            reads1=args.reads1,
-            reads2=args.reads2,
+            units=units,
             working_dir=args.working_dir,
             threads=args.threads,
-            build_args_overrides=build_args_overrides,
             match_args_overrides=match_args_overrides,
             threshold_overrides=threshold_overrides,
+            read_group=args.read_group,
         )
-        for name, commands in plan.items():
+        for name, unit_plans in plan.items():
             print(f"{name}:")
-            print(f"  {shlex.join(commands['build_command'])}")
-            print(f"  {shlex.join(commands['align_command'])}")
+            for unit_plan in unit_plans:
+                align_str = shlex.join(unit_plan["align_command"])
+                sam_str = shlex.quote(str(unit_plan["sam_path"]))
+                stderr_str = shlex.quote(str(unit_plan["stderr_path"]))
+                filter_command = unit_plan["filter_command"]
+                if filter_command is None:
+                    print(f"  {align_str} > {sam_str} 2> {stderr_str}")
+                else:
+                    filter_str = shlex.join(filter_command)
+                    print(f"  {align_str} 2> {stderr_str} | {filter_str} > {sam_str}")
+                print(f"  {shlex.join(unit_plan['sort_command'])}")
+                print(f"  rm {sam_str}")
         return
 
     started_at = datetime.now(UTC)
@@ -196,34 +257,46 @@ def run_align(args: argparse.Namespace) -> None:
                 file=sys.stderr,
             )
         raise SystemExit(1)
+    if not check_samtools_available():
+        print(
+            "error: 'samtools' is required (to sort alignments) but was not "
+            "found on PATH.",
+            file=sys.stderr,
+        )
+        raise SystemExit(1)
 
     try:
-        prepare_working_dir(args.working_dir)
-    except WorkingDirectoryNotEmptyError as error:
+        validate_align_request(args.aligners, units, args.working_dir, args.force)
+    except (
+        InputCollisionError,
+        IndexNotBuiltError,
+        DownstreamOutputsExistError,
+        OutputExistsError,
+    ) as error:
         print(f"error: {error}", file=sys.stderr)
         raise SystemExit(1) from error
 
-    result = run_pipeline(
+    result = align_units(
         aligner_names=args.aligners,
-        reference=args.reference,
-        reads1=args.reads1,
-        reads2=args.reads2,
+        units=units,
         working_dir=args.working_dir,
         threads=args.threads,
-        build_args_overrides=build_args_overrides,
         match_args_overrides=match_args_overrides,
         threshold_overrides=threshold_overrides,
+        read_group=args.read_group,
     )
 
-    for name, summary in result.items():
-        print(
-            f"{name}: {summary['rows']} rows, {summary['reads']} reads, "
-            f"{summary['references_matched']}/{summary['references_total']} "
-            f"references -> {summary['parquet_path']}"
-        )
+    for name, summaries in result.items():
+        for summary in summaries:
+            print(
+                f"{name}: {summary['basename']}: {summary['rows']} rows, "
+                f"{summary['reads']} reads, "
+                f"{summary['references_matched']}/{summary['references_total']} "
+                f"references -> {summary['bam_path']}"
+            )
 
-    alignments_dir = args.working_dir / "alignments"
-    write_align_report(result, alignments_dir / "index.html")
+    finished_at = datetime.now(UTC)
+    params_dir = args.working_dir / "alignments" / "params"
     write_params_toml(
         command=["whichref", *sys.argv[1:]],
         parameters={
@@ -232,6 +305,6 @@ def run_align(args: argparse.Namespace) -> None:
             if key not in {"func", "command"}
         },
         started_at=started_at,
-        finished_at=datetime.now(UTC),
-        output_path=alignments_dir / "params.toml",
+        finished_at=finished_at,
+        output_path=params_dir / f"align-{started_at:%Y%m%dT%H%M%SZ}.toml",
     )

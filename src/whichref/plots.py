@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from collections import defaultdict
+import heapq
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -15,6 +15,10 @@ import seaborn as sns
 
 # (read_id, ref_start, ref_end, survived_subtraction)
 CoverageRow = tuple[str, int, int, bool]
+
+# Past this many reads, an individual line per read is dropped in favor of
+# a stacked read-count histogram (see write_coverage_dot_plot).
+MAX_INDIVIDUAL_READS_FOR_DOT_PLOT = 5000
 
 
 def jaccard_matrix(
@@ -100,62 +104,177 @@ def coverage_statistics(depth: np.ndarray) -> CoverageStats:
     )
 
 
-def _dot_plot_points(
-    rows: list[CoverageRow],
-) -> tuple[list[int], list[int], list[bool], list[str]]:
-    """Stack one point per (position, read) with no cross-position identity.
+def _assign_pileup_rows(spans: list[tuple[int, int]]) -> tuple[list[int], int]:
+    """Greedily stack (start, end) spans into the fewest overlap-free rows.
 
-    For each position, reads covering it are assigned y = 0, 1, 2, ... in
-    the order their rows are processed -- a given read is not kept at the
-    same y level as the position changes (per the dot-plot's design: hover
-    text, not y, carries read identity). Surviving reads are processed
-    before subtracted ones, so surviving (blue) dots land at the bottom of
-    the stack at every position.
+    The same "assign a track" step genome browsers use for a pileup view.
+    A min-heap of (row's current end, row) lets a row that has finished be
+    reused by a later, non-overlapping span, in O(log n) per span, so the
+    number of rows used is just the maximum simultaneous overlap.
+
+    Returns each span's row, parallel to spans, and the total rows used.
     """
-    reads_at: dict[int, list[tuple[str, bool]]] = defaultdict(list)
-    ordered_rows = sorted(rows, key=lambda row: not row[3])
-    for read_id, start, end, survived in ordered_rows:
-        for position in range(start, end + 1):
-            reads_at[position].append((read_id, survived))
+    order = sorted(range(len(spans)), key=lambda i: spans[i][0])
+    free_rows: list[tuple[int, int]] = []
+    row_of = [0] * len(spans)
+    next_row = 0
+    for i in order:
+        start, end = spans[i]
+        if free_rows and free_rows[0][0] < start:
+            _, row = heapq.heappop(free_rows)
+        else:
+            row = next_row
+            next_row += 1
+        row_of[i] = row
+        heapq.heappush(free_rows, (end, row))
+    return row_of, next_row
 
-    xs: list[int] = []
-    ys: list[int] = []
-    survived_flags: list[bool] = []
-    read_ids: list[str] = []
-    for position in sorted(reads_at):
-        for y, (read_id, survived) in enumerate(reads_at[position]):
-            xs.append(position)
-            ys.append(y)
-            survived_flags.append(survived)
-            read_ids.append(read_id)
-    return xs, ys, survived_flags, read_ids
+
+@dataclass(frozen=True)
+class PileupLines:
+    xs: list[float | None]
+    ys: list[float | None]
+    texts: list[str]
+    row_count: int
+
+
+def _pileup_line_segments(
+    rows: list[tuple[str, int, int]], row_offset: int = 0
+) -> PileupLines:
+    """One line segment per read (not one point per base it covers).
+
+    Segments are None-separated so Plotly can draw them all as a single
+    trace while still keeping each read's hover text distinct.
+    """
+    row_of, row_count = _assign_pileup_rows([(start, end) for _, start, end in rows])
+    xs: list[float | None] = []
+    ys: list[float | None] = []
+    texts: list[str] = []
+    for (read_id, start, end), row in zip(rows, row_of):
+        y = row + row_offset
+        xs += [start, end, None]
+        ys += [y, y, None]
+        texts += [read_id, read_id, ""]
+    return PileupLines(xs, ys, texts, row_count)
 
 
 SURVIVED_COLOR = "#1f77b4"
 SUBTRACTED_COLOR = "#d62728"
 
 
-def write_coverage_dot_plot(
-    reference: str, rows: list[CoverageRow], output_path: Path
+def _coverage_histogram_depths(
+    rows: list[CoverageRow], length: int
+) -> tuple[np.ndarray, np.ndarray]:
+    survived_spans = [(start, end) for _, start, end, survived in rows if survived]
+    subtracted_spans = [
+        (start, end) for _, start, end, survived in rows if not survived
+    ]
+    return (
+        compute_depth_array(survived_spans, length),
+        compute_depth_array(subtracted_spans, length),
+    )
+
+
+def _write_coverage_histogram_html(
+    reference: str, rows: list[CoverageRow], length: int, output_path: Path
 ) -> None:
-    """Interactive per-position stacked-dot coverage plot, as a Plotly HTML."""
-    xs, ys, survived_flags, read_ids = _dot_plot_points(rows)
+    """Fallback for very deep coverage: a stacked per-position read-count
+    histogram. Its size is bounded by the reference length, not the read
+    count, at the cost of per-read hover identity."""
+    survived_depth, subtracted_depth = _coverage_histogram_depths(rows, length)
+    positions = list(range(1, length + 1))
+
     fig = go.Figure()
-    for survived, color, label in (
-        (True, SURVIVED_COLOR, "Surviving reads"),
-        (False, SUBTRACTED_COLOR, "Subtracted reads"),
+    fig.add_trace(
+        go.Bar(
+            x=positions,
+            y=survived_depth.tolist(),
+            name="Surviving reads",
+            marker_color=SURVIVED_COLOR,
+        )
+    )
+    fig.add_trace(
+        go.Bar(
+            x=positions,
+            y=subtracted_depth.tolist(),
+            name="Subtracted reads",
+            marker_color=SUBTRACTED_COLOR,
+        )
+    )
+    fig.update_layout(
+        title=f"Read coverage: {reference} "
+        f"({len(rows):,} reads -- showing counts, not per-read identity)",
+        xaxis_title="Position",
+        yaxis_title="Read count",
+        barmode="stack",
+        bargap=0,
+        template="plotly_white",
+    )
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.write_html(output_path, include_plotlyjs="cdn")
+
+
+def _write_coverage_histogram_thumbnail(
+    rows: list[CoverageRow], length: int, output_path: Path
+) -> None:
+    survived_depth, subtracted_depth = _coverage_histogram_depths(rows, length)
+    positions = np.arange(1, length + 1)
+
+    fig, ax = plt.subplots(figsize=(2.4, 1.0))
+    ax.bar(positions, survived_depth, color=SURVIVED_COLOR, width=1.0, linewidth=0)
+    ax.bar(
+        positions,
+        subtracted_depth,
+        bottom=survived_depth,
+        color=SUBTRACTED_COLOR,
+        width=1.0,
+        linewidth=0,
+    )
+    ax.set_xticks([])
+    ax.set_yticks([])
+    for spine in ax.spines.values():
+        spine.set_visible(False)
+    fig.tight_layout(pad=0.1)
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=100)
+    plt.close(fig)
+
+
+def write_coverage_dot_plot(
+    reference: str, rows: list[CoverageRow], length: int, output_path: Path
+) -> None:
+    """Interactive per-read pileup coverage plot, as a Plotly HTML.
+
+    One line segment per read, stacked like a genome-browser pileup, not
+    one point per base it covers -- so cost scales with read count, not
+    read count times read length. Past MAX_INDIVIDUAL_READS_FOR_DOT_PLOT
+    reads, falls back to a stacked read-count histogram instead (see
+    _write_coverage_histogram_html), which is bounded by reference length.
+    """
+    if len(rows) > MAX_INDIVIDUAL_READS_FOR_DOT_PLOT:
+        _write_coverage_histogram_html(reference, rows, length, output_path)
+        return
+
+    survived_rows = [(rid, s, e) for rid, s, e, survived in rows if survived]
+    subtracted_rows = [(rid, s, e) for rid, s, e, survived in rows if not survived]
+    survived = _pileup_line_segments(survived_rows)
+    subtracted = _pileup_line_segments(subtracted_rows, row_offset=survived.row_count)
+
+    fig = go.Figure()
+    for pileup, color, label in (
+        (survived, SURVIVED_COLOR, "Surviving reads"),
+        (subtracted, SUBTRACTED_COLOR, "Subtracted reads"),
     ):
-        indices = [i for i, flag in enumerate(survived_flags) if flag is survived]
-        if not indices:
+        if not pileup.xs:
             continue
         fig.add_trace(
             go.Scattergl(
-                x=[xs[i] for i in indices],
-                y=[ys[i] for i in indices],
-                mode="markers",
-                marker={"color": color, "size": 5, "opacity": 0.7},
+                x=pileup.xs,
+                y=pileup.ys,
+                mode="lines",
+                line={"color": color, "width": 4},
                 name=label,
-                text=[read_ids[i] for i in indices],
+                text=pileup.texts,
                 hovertemplate="position %{x}<br>read %{text}<extra>"
                 + label
                 + "</extra>",
@@ -171,12 +290,25 @@ def write_coverage_dot_plot(
     fig.write_html(output_path, include_plotlyjs="cdn")
 
 
-def write_coverage_thumbnail(rows: list[CoverageRow], output_path: Path) -> None:
-    """Small static PNG preview of the same coverage dot plot."""
-    xs, ys, survived_flags, _ = _dot_plot_points(rows)
-    colors = [SURVIVED_COLOR if flag else SUBTRACTED_COLOR for flag in survived_flags]
+def write_coverage_thumbnail(
+    rows: list[CoverageRow], length: int, output_path: Path
+) -> None:
+    """Small static PNG preview of the same coverage pileup."""
+    if len(rows) > MAX_INDIVIDUAL_READS_FOR_DOT_PLOT:
+        _write_coverage_histogram_thumbnail(rows, length, output_path)
+        return
+
+    survived_spans = [(s, e) for _, s, e, survived in rows if survived]
+    subtracted_spans = [(s, e) for _, s, e, survived in rows if not survived]
+    survived_row_of, survived_row_count = _assign_pileup_rows(survived_spans)
+    subtracted_row_of, _ = _assign_pileup_rows(subtracted_spans)
+
     fig, ax = plt.subplots(figsize=(2.4, 1.0))
-    ax.scatter(xs, ys, c=colors, s=3, alpha=0.7, linewidths=0)
+    for (start, end), row in zip(survived_spans, survived_row_of):
+        ax.plot([start, end], [row, row], color=SURVIVED_COLOR, linewidth=1.5)
+    for (start, end), row in zip(subtracted_spans, subtracted_row_of):
+        y = row + survived_row_count
+        ax.plot([start, end], [y, y], color=SUBTRACTED_COLOR, linewidth=1.5)
     ax.set_xticks([])
     ax.set_yticks([])
     for spine in ax.spines.values():

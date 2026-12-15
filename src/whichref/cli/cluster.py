@@ -113,10 +113,15 @@ def run_cluster(args: argparse.Namespace) -> None:
         )
         raise SystemExit(1)
 
-    aligner_names = sorted(path.stem for path in alignments_dir.glob("*.parquet"))
+    aligner_names = sorted(
+        sub.name
+        for sub in alignments_dir.iterdir()
+        if sub.is_dir() and (sub / f"{sub.name}.parquet").is_file()
+    )
     if not aligner_names:
         print(
-            f"error: no alignment results (*.parquet) found under {alignments_dir}",
+            f"error: no merged alignment results found under {alignments_dir} "
+            "(run 'whichref merge-align' first)",
             file=sys.stderr,
         )
         raise SystemExit(1)

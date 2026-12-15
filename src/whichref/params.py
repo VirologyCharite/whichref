@@ -11,7 +11,7 @@ import tomli_w
 def _to_toml_value(value: Any) -> Any:
     if isinstance(value, Path):
         return str(value)
-    if isinstance(value, list):
+    if isinstance(value, (list, tuple)):
         return [_to_toml_value(item) for item in value]
     return value
 

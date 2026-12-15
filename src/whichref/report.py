@@ -9,7 +9,7 @@ from whichref.clustering import (
     ClusterResult,
     ZeroReadEntry,
 )
-from whichref.pipeline import AlignResult
+from whichref.pipeline import MergeResult
 from whichref.plots import SUBTRACTED_COLOR
 
 _PAGE_TEMPLATE = """\
@@ -82,14 +82,14 @@ document.querySelectorAll("th[data-sort]").forEach(function (th) {{
 """
 
 
-def write_align_report(result: AlignResult, output_path: Path) -> None:
+def write_merge_align_report(result: MergeResult, output_path: Path) -> None:
     rows = "\n".join(
         "<tr>"
         f"<td>{html.escape(name)}</td>"
         f"<td>{summary['rows']}</td>"
         f"<td>{summary['reads']}</td>"
         f"<td>{summary['references_matched']}/{summary['references_total']}</td>"
-        f"<td>{html.escape(str(summary['sam_path']))}</td>"
+        f"<td>{html.escape(str(summary['bam_path']))}</td>"
         f"<td>{html.escape(str(summary['parquet_path']))}</td>"
         "</tr>"
         for name, summary in result.items()
@@ -98,16 +98,19 @@ def write_align_report(result: AlignResult, output_path: Path) -> None:
         "<table>"
         "<caption>Alignment summary</caption>"
         "<tr><th>Aligner</th><th>Rows</th><th>Reads</th>"
-        "<th>References</th><th>SAM</th><th>Parquet</th></tr>"
+        "<th>References</th><th>BAM</th><th>Parquet</th></tr>"
         f"{rows}"
         "</table>"
     )
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(_PAGE_TEMPLATE.format(title="whichref: align", body=body))
+    output_path.write_text(
+        _PAGE_TEMPLATE.format(title="whichref: merge-align", body=body)
+    )
 
 
 def _pluralize(count: int, singular: str) -> str:
-    return f"{count} {singular}" if count == 1 else f"{count} {singular}s"
+    noun = singular if count == 1 else f"{singular}s"
+    return f"{count:,} {noun}"
 
 
 def _stacked_cell(current: object, original: object, show_split: bool) -> str:
@@ -160,7 +163,7 @@ def _render_member_row(
         f"<td>{html.escape(member['subtractions'])}</td>" if show_subtractions else ""
     )
     read_count_cell = _stacked_cell(
-        member["read_count"], member["original_read_count"], show_split
+        f'{member["read_count"]:,}', f'{member["original_read_count"]:,}', show_split
     )
     breadth_cell = _stacked_cell(
         f'{member["coverage_breadth"]:.1f}',

@@ -11,7 +11,7 @@ import pytest
 
 from whichref.cli.cluster import run_cluster
 from whichref.cli.main import build_parser
-from whichref.pipeline import prepare_working_dir, run_pipeline
+from whichref.pipeline import ReadsUnit, align_units, build_indexes, merge_align
 
 requires_bowtie2 = pytest.mark.skipif(
     shutil.which("bowtie2") is None or shutil.which("bowtie2-build") is None,
@@ -20,6 +20,42 @@ requires_bowtie2 = pytest.mark.skipif(
 requires_bwa = pytest.mark.skipif(
     shutil.which("bwa") is None, reason="bwa not installed"
 )
+requires_samtools = pytest.mark.skipif(
+    shutil.which("samtools") is None, reason="samtools not installed"
+)
+
+
+def _build_merged_alignments(
+    aligner_names: list[str],
+    reference: Path,
+    reads1: Path,
+    reads2: Path | None,
+    working_dir: Path,
+    threads: int,
+    threshold_overrides: dict[str, float],
+) -> None:
+    build_indexes(
+        aligner_names=aligner_names,
+        reference=reference,
+        working_dir=working_dir,
+        threads=threads,
+        build_args_overrides={},
+    )
+    align_units(
+        aligner_names=aligner_names,
+        units=[ReadsUnit(reads1, reads2)],
+        working_dir=working_dir,
+        threads=threads,
+        match_args_overrides={},
+        threshold_overrides=threshold_overrides,
+        read_group=None,
+    )
+    merge_align(
+        aligner_names=aligner_names,
+        working_dir=working_dir,
+        threads=threads,
+        force=False,
+    )
 
 
 def test_requires_working_dir() -> None:
@@ -134,6 +170,7 @@ def test_run_cluster_requires_existing_alignments(tmp_path: Path) -> None:
 
 @requires_bowtie2
 @requires_bwa
+@requires_samtools
 def test_run_cluster_end_to_end(
     tmp_path: Path,
     capsys: pytest.CaptureFixture[str],
@@ -149,16 +186,13 @@ def test_run_cluster_end_to_end(
     reads1.write_text(f"@read1\n{read_seq}\n+\n{'I' * len(read_seq)}\n")
 
     working_dir = tmp_path / "out"
-    prepare_working_dir(working_dir)
-    run_pipeline(
+    _build_merged_alignments(
         aligner_names=["bowtie2", "bwa-mem"],
         reference=reference,
         reads1=reads1,
         reads2=None,
         working_dir=working_dir,
         threads=1,
-        build_args_overrides={},
-        match_args_overrides={},
         threshold_overrides={"bwa-mem": 0.9},
     )
     capsys.readouterr()
@@ -194,6 +228,7 @@ def test_run_cluster_end_to_end(
 
 @requires_bowtie2
 @requires_bwa
+@requires_samtools
 def test_run_cluster_generates_heatmap_for_related_references(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -220,16 +255,13 @@ def test_run_cluster_generates_heatmap_for_related_references(
             handle.write(f"@{read_name}\n{seq}\n+\n{'I' * len(seq)}\n")
 
     working_dir = tmp_path / "out"
-    prepare_working_dir(working_dir)
-    run_pipeline(
+    _build_merged_alignments(
         aligner_names=["bowtie2"],
         reference=reference,
         reads1=reads1,
         reads2=None,
         working_dir=working_dir,
         threads=1,
-        build_args_overrides={},
-        match_args_overrides={},
         threshold_overrides={},
     )
     capsys.readouterr()
@@ -261,6 +293,7 @@ def test_run_cluster_generates_heatmap_for_related_references(
 
 @requires_bowtie2
 @requires_bwa
+@requires_samtools
 def test_run_cluster_quiet_suppresses_all_output(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
@@ -274,16 +307,13 @@ def test_run_cluster_quiet_suppresses_all_output(
     reads1.write_text(f"@read1\n{read_seq}\n+\n{'I' * len(read_seq)}\n")
 
     working_dir = tmp_path / "out"
-    prepare_working_dir(working_dir)
-    run_pipeline(
+    _build_merged_alignments(
         aligner_names=["bowtie2"],
         reference=reference,
         reads1=reads1,
         reads2=None,
         working_dir=working_dir,
         threads=1,
-        build_args_overrides={},
-        match_args_overrides={},
         threshold_overrides={},
     )
     capsys.readouterr()
@@ -301,6 +331,7 @@ def test_run_cluster_quiet_suppresses_all_output(
 
 @requires_bowtie2
 @requires_bwa
+@requires_samtools
 def test_run_cluster_with_reference_metadata(tmp_path: Path) -> None:
     rng = random.Random(7)
     reference_seq = "".join(rng.choice("ACGT") for _ in range(200))
@@ -312,16 +343,13 @@ def test_run_cluster_with_reference_metadata(tmp_path: Path) -> None:
     reads1.write_text(f"@read1\n{read_seq}\n+\n{'I' * len(read_seq)}\n")
 
     working_dir = tmp_path / "out"
-    prepare_working_dir(working_dir)
-    run_pipeline(
+    _build_merged_alignments(
         aligner_names=["bowtie2"],
         reference=reference,
         reads1=reads1,
         reads2=None,
         working_dir=working_dir,
         threads=1,
-        build_args_overrides={},
-        match_args_overrides={},
         threshold_overrides={},
     )
 

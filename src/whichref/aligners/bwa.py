@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from whichref.aligners.base import Aligner
+from whichref.aligners.base import Aligner, ReadGroup, format_read_group_tags
 
 
 class BwaMemAligner(Aligner):
@@ -26,6 +26,12 @@ class BwaMemAligner(Aligner):
         args = super().resolve_match_args(override, threshold)
         return [*args, "-z", str(threshold)]
 
+    @property
+    def output_filter_command(self) -> list[str] | None:
+        # bwa mem has no flag of its own (unlike bowtie2's --no-unal) to
+        # skip writing out unmapped reads, so drop them on the fly instead.
+        return ["samtools", "view", "-h", "-F", "4"]
+
     def build_index_command(
         self,
         reference_fasta: Path,
@@ -33,7 +39,7 @@ class BwaMemAligner(Aligner):
         build_args: list[str],
         threads: int,
     ) -> tuple[list[str], Path]:
-        index_prefix = index_dir / "index"
+        index_prefix = self.index_prefix(index_dir)
         return (
             [
                 "bwa",
@@ -53,16 +59,18 @@ class BwaMemAligner(Aligner):
         reads2: Path | None,
         match_args: list[str],
         threads: int,
+        read_group: ReadGroup | None,
     ) -> list[str]:
         args = [
             "bwa",
             "mem",
             "-t",
             str(threads),
-            *match_args,
-            str(index_prefix),
-            str(reads1),
         ]
+        if read_group:
+            rg_tags = format_read_group_tags(read_group, separator="\\t")
+            args += ["-R", f"@RG\\t{rg_tags}"]
+        args += [*match_args, str(index_prefix), str(reads1)]
         if reads2 is not None:
             args.append(str(reads2))
         return args
@@ -95,6 +103,7 @@ class _UnimplementedBwaAligner(Aligner):
         reads2: Path | None,
         match_args: list[str],
         threads: int,
+        read_group: ReadGroup | None,
     ) -> list[str]:
         raise NotImplementedError(f"{self.name} is not implemented yet")
 

@@ -4,9 +4,9 @@ from pathlib import Path
 
 import pytest
 
-from whichref.pipeline import AlignResult
+from whichref.pipeline import MergeResult
 from whichref.plots import SUBTRACTED_COLOR
-from whichref.report import _pluralize, write_align_report, write_cluster_report
+from whichref.report import _pluralize, write_cluster_report, write_merge_align_report
 
 
 @pytest.mark.parametrize(
@@ -17,47 +17,49 @@ from whichref.report import _pluralize, write_align_report, write_cluster_report
         (2, "read", "2 reads"),
         (1, "reference", "1 reference"),
         (3, "reference", "3 references"),
+        (426965, "read", "426,965 reads"),
+        (1000, "reference", "1,000 references"),
     ],
 )
 def test_pluralize(count: int, singular: str, expected: str) -> None:
     assert _pluralize(count, singular) == expected
 
 
-def test_write_align_report(tmp_path: Path) -> None:
-    result: AlignResult = {
+def test_write_merge_align_report(tmp_path: Path) -> None:
+    result: MergeResult = {
         "bowtie2": {
             "rows": 10,
             "reads": 5,
             "references_matched": 2,
             "references_total": 3,
-            "sam_path": tmp_path / "alignments" / "bowtie2.sam",
-            "parquet_path": tmp_path / "alignments" / "bowtie2.parquet",
+            "bam_path": tmp_path / "alignments" / "bowtie2" / "bowtie2.bam",
+            "parquet_path": tmp_path / "alignments" / "bowtie2" / "bowtie2.parquet",
         },
     }
     output_path = tmp_path / "alignments" / "index.html"
-    write_align_report(result, output_path)
+    write_merge_align_report(result, output_path)
 
     html = output_path.read_text()
     assert "<html" in html
     assert "bowtie2" in html
     assert "10" in html
     assert "2/3" in html
-    assert str(tmp_path / "alignments" / "bowtie2.parquet") in html
+    assert str(tmp_path / "alignments" / "bowtie2" / "bowtie2.parquet") in html
 
 
-def test_write_align_report_escapes_aligner_name(tmp_path: Path) -> None:
-    result: AlignResult = {
+def test_write_merge_align_report_escapes_aligner_name(tmp_path: Path) -> None:
+    result: MergeResult = {
         "<script>": {
             "rows": 1,
             "reads": 1,
             "references_matched": 1,
             "references_total": 1,
-            "sam_path": tmp_path / "x.sam",
+            "bam_path": tmp_path / "x.bam",
             "parquet_path": tmp_path / "x.parquet",
         },
     }
     output_path = tmp_path / "index.html"
-    write_align_report(result, output_path)
+    write_merge_align_report(result, output_path)
     html = output_path.read_text()
     assert html.count("<script>") == 1  # only the page template's own script tag
     assert "&lt;script&gt;" in html
@@ -214,6 +216,54 @@ def test_write_cluster_report(tmp_path: Path) -> None:
     cluster0_start = html.index("bwa-mem cluster 0")
     cluster1_start = html.index("bwa-mem cluster 1")
     assert "Subtractions" not in html[cluster0_start:cluster1_start]
+
+
+def test_write_cluster_report_formats_read_counts_with_commas(tmp_path: Path) -> None:
+    clusters_dir = tmp_path / "clusters"
+    result = {
+        "bowtie2": {
+            "references": 2,
+            "clusters": 2,
+            "parquet_path": clusters_dir / "bowtie2.parquet",
+            "details": [
+                {
+                    "cluster_id": 0,
+                    "members": [_member("refA", 426965, clusters_dir, "bowtie2")],
+                    "heatmap_path": None,
+                    "total_reads": 426965,
+                    "total_reads_original": 426965,
+                },
+                {
+                    "cluster_id": 1,
+                    "members": [
+                        _member(
+                            "refB",
+                            2000,
+                            clusters_dir,
+                            "bowtie2",
+                            subtractions="3000: all by cluster 0",
+                            original_read_count=5000,
+                        )
+                    ],
+                    "heatmap_path": None,
+                    "total_reads": 2000,
+                    "total_reads_original": 5000,
+                },
+            ],
+            "zero_after_subtraction": [],
+            "unmatched": [],
+        },
+    }
+    output_path = clusters_dir / "index.html"
+    write_cluster_report(result, output_path)
+
+    html = output_path.read_text()
+    assert "bowtie2 cluster 0: 1 reference, 426,965 reads" in html
+    # Plain (non-split) Read count cell.
+    assert '<td class="mono">426,965</td>' in html
+    # Split (stacked original/current) Read count cells.
+    assert "<div>5,000</div>" in html
+    assert f'<div style="color: {SUBTRACTED_COLOR};">2,000</div>' in html
 
 
 def test_write_cluster_report_escapes_reference_name(tmp_path: Path) -> None:

@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import shutil
+import subprocess
 from pathlib import Path
 
 import polars as pl
@@ -14,11 +16,22 @@ from whichref.clustering import (
     write_clusters_parquet,
 )
 
+requires_samtools = pytest.mark.skipif(
+    shutil.which("samtools") is None, reason="samtools not installed"
+)
 
-def _write_sam_header(sam_path: Path, reference_names: list[str]) -> None:
-    sam_path.parent.mkdir(parents=True, exist_ok=True)
-    header = "".join(f"@SQ\tSN:{name}\tLN:100\n" for name in reference_names)
-    sam_path.write_text(header)
+
+def _write_bam_header(bam_path: Path, reference_names: list[str]) -> None:
+    bam_path.parent.mkdir(parents=True, exist_ok=True)
+    header = "@HD\tVN:1.6\n" + "".join(
+        f"@SQ\tSN:{name}\tLN:100\n" for name in reference_names
+    )
+    subprocess.run(
+        ["samtools", "view", "-b", "-o", str(bam_path), "-"],
+        input=header,
+        text=True,
+        check=True,
+    )
 
 
 def test_format_subtractions_empty() -> None:
@@ -184,9 +197,10 @@ def test_bound_exactly_at_merge_threshold_is_still_examined() -> None:
     assert cluster_of["refA"] == cluster_of["refB"]
 
 
+@requires_samtools
 def test_run_clustering(tmp_path: Path) -> None:
     alignments_dir = tmp_path / "alignments"
-    alignments_dir.mkdir()
+    (alignments_dir / "bowtie2").mkdir(parents=True)
     pl.DataFrame(
         {
             "read_id": ["r1", "r2", "r3", "r4"],
@@ -196,8 +210,11 @@ def test_run_clustering(tmp_path: Path) -> None:
             "ref_start": [1, 1, 1, 1],
             "ref_end": [50, 50, 50, 50],
         }
-    ).write_parquet(alignments_dir / "bowtie2.parquet")
-    _write_sam_header(alignments_dir / "bowtie2.sam", ["refA", "refB", "refZ"])
+    ).write_parquet(alignments_dir / "bowtie2" / "bowtie2.parquet")
+    _write_bam_header(
+        alignments_dir / "bowtie2" / "bowtie2.bam",
+        ["refA", "refB", "refZ"],
+    )
     clusters_dir = tmp_path / "clusters"
 
     result = run_clustering(
@@ -240,11 +257,12 @@ def test_run_clustering(tmp_path: Path) -> None:
     assert summary["unmatched"] == ["refZ"]
 
 
+@requires_samtools
 def test_run_clustering_generates_heatmap_for_multi_member_cluster(
     tmp_path: Path,
 ) -> None:
     alignments_dir = tmp_path / "alignments"
-    alignments_dir.mkdir()
+    (alignments_dir / "bowtie2").mkdir(parents=True)
     pl.DataFrame(
         {
             "read_id": ["r1", "r2", "r3", "r4"],
@@ -254,8 +272,8 @@ def test_run_clustering_generates_heatmap_for_multi_member_cluster(
             "ref_start": [1, 1, 1, 1],
             "ref_end": [50, 50, 50, 50],
         }
-    ).write_parquet(alignments_dir / "bowtie2.parquet")
-    _write_sam_header(alignments_dir / "bowtie2.sam", ["refA", "refB"])
+    ).write_parquet(alignments_dir / "bowtie2" / "bowtie2.parquet")
+    _write_bam_header(alignments_dir / "bowtie2" / "bowtie2.bam", ["refA", "refB"])
     clusters_dir = tmp_path / "clusters"
 
     result = run_clustering(
@@ -283,9 +301,10 @@ def test_run_clustering_generates_heatmap_for_multi_member_cluster(
         assert member["coverage_thumbnail_path"].is_file()
 
 
+@requires_samtools
 def test_run_clustering_with_subtraction(tmp_path: Path) -> None:
     alignments_dir = tmp_path / "alignments"
-    alignments_dir.mkdir()
+    (alignments_dir / "bowtie2").mkdir(parents=True)
 
     read_ids = [f"a{i}" for i in range(10)] + [f"a{i}" for i in range(5)]
     read_ids += [f"b{i}" for i in range(4)] + [f"c{i}" for i in range(3)]
@@ -299,8 +318,11 @@ def test_run_clustering_with_subtraction(tmp_path: Path) -> None:
             "ref_start": [1] * len(read_ids),
             "ref_end": [50] * len(read_ids),
         }
-    ).write_parquet(alignments_dir / "bowtie2.parquet")
-    _write_sam_header(alignments_dir / "bowtie2.sam", ["refA", "refB", "refC"])
+    ).write_parquet(alignments_dir / "bowtie2" / "bowtie2.parquet")
+    _write_bam_header(
+        alignments_dir / "bowtie2" / "bowtie2.bam",
+        ["refA", "refB", "refC"],
+    )
     clusters_dir = tmp_path / "clusters"
 
     result = run_clustering(
@@ -356,11 +378,12 @@ def test_run_clustering_with_subtraction(tmp_path: Path) -> None:
     assert details_by_ref["refC"]["total_reads_original"] == 3
 
 
+@requires_samtools
 def test_run_clustering_excludes_zero_read_references_from_clusters(
     tmp_path: Path,
 ) -> None:
     alignments_dir = tmp_path / "alignments"
-    alignments_dir.mkdir()
+    (alignments_dir / "bowtie2").mkdir(parents=True)
     # refB's reads are a strict subset of refA's -> fully subtracted away.
     read_ids = [f"a{i}" for i in range(10)] + [f"a{i}" for i in range(5)]
     references = ["refA"] * 10 + ["refB"] * 5
@@ -373,8 +396,8 @@ def test_run_clustering_excludes_zero_read_references_from_clusters(
             "ref_start": [1] * len(read_ids),
             "ref_end": [50] * len(read_ids),
         }
-    ).write_parquet(alignments_dir / "bowtie2.parquet")
-    _write_sam_header(alignments_dir / "bowtie2.sam", ["refA", "refB"])
+    ).write_parquet(alignments_dir / "bowtie2" / "bowtie2.parquet")
+    _write_bam_header(alignments_dir / "bowtie2" / "bowtie2.bam", ["refA", "refB"])
     clusters_dir = tmp_path / "clusters"
 
     result = run_clustering(
@@ -404,9 +427,10 @@ def test_run_clustering_excludes_zero_read_references_from_clusters(
     assert summary["unmatched"] == []
 
 
+@requires_samtools
 def test_run_clustering_reports_unmatched_references(tmp_path: Path) -> None:
     alignments_dir = tmp_path / "alignments"
-    alignments_dir.mkdir()
+    (alignments_dir / "bowtie2").mkdir(parents=True)
     pl.DataFrame(
         {
             "read_id": ["r1", "r2"],
@@ -416,8 +440,11 @@ def test_run_clustering_reports_unmatched_references(tmp_path: Path) -> None:
             "ref_start": [1, 1],
             "ref_end": [50, 50],
         }
-    ).write_parquet(alignments_dir / "bowtie2.parquet")
-    _write_sam_header(alignments_dir / "bowtie2.sam", ["refA", "refB", "refC"])
+    ).write_parquet(alignments_dir / "bowtie2" / "bowtie2.parquet")
+    _write_bam_header(
+        alignments_dir / "bowtie2" / "bowtie2.bam",
+        ["refA", "refB", "refC"],
+    )
     clusters_dir = tmp_path / "clusters"
 
     result = run_clustering(
@@ -447,9 +474,10 @@ def test_safe_filename_component(name: str, expected: str) -> None:
     assert _safe_filename_component(name) == expected
 
 
+@requires_samtools
 def test_run_clustering_sanitizes_reference_names_in_paths(tmp_path: Path) -> None:
     alignments_dir = tmp_path / "alignments"
-    alignments_dir.mkdir()
+    (alignments_dir / "bowtie2").mkdir(parents=True)
     reference = "../../evil"
     pl.DataFrame(
         {
@@ -460,8 +488,8 @@ def test_run_clustering_sanitizes_reference_names_in_paths(tmp_path: Path) -> No
             "ref_start": [1],
             "ref_end": [50],
         }
-    ).write_parquet(alignments_dir / "bowtie2.parquet")
-    _write_sam_header(alignments_dir / "bowtie2.sam", [reference])
+    ).write_parquet(alignments_dir / "bowtie2" / "bowtie2.parquet")
+    _write_bam_header(alignments_dir / "bowtie2" / "bowtie2.bam", [reference])
     clusters_dir = tmp_path / "clusters"
 
     result = run_clustering(
@@ -481,11 +509,12 @@ def test_run_clustering_sanitizes_reference_names_in_paths(tmp_path: Path) -> No
     assert member["coverage_thumbnail_path"].is_file()
 
 
+@requires_samtools
 def test_run_clustering_prints_progress_by_default(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     alignments_dir = tmp_path / "alignments"
-    alignments_dir.mkdir()
+    (alignments_dir / "bowtie2").mkdir(parents=True)
     pl.DataFrame(
         {
             "read_id": ["r1", "r2", "r3", "r4"],
@@ -495,8 +524,8 @@ def test_run_clustering_prints_progress_by_default(
             "ref_start": [1, 1, 1, 1],
             "ref_end": [50, 50, 50, 50],
         }
-    ).write_parquet(alignments_dir / "bowtie2.parquet")
-    _write_sam_header(alignments_dir / "bowtie2.sam", ["refA", "refB"])
+    ).write_parquet(alignments_dir / "bowtie2" / "bowtie2.parquet")
+    _write_bam_header(alignments_dir / "bowtie2" / "bowtie2.bam", ["refA", "refB"])
     clusters_dir = tmp_path / "clusters"
 
     run_clustering(
@@ -514,11 +543,12 @@ def test_run_clustering_prints_progress_by_default(
     assert "bowtie2: generating reference coverage depth plot for refB" in output
 
 
+@requires_samtools
 def test_run_clustering_quiet_suppresses_progress(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     alignments_dir = tmp_path / "alignments"
-    alignments_dir.mkdir()
+    (alignments_dir / "bowtie2").mkdir(parents=True)
     pl.DataFrame(
         {
             "read_id": ["r1", "r2", "r3", "r4"],
@@ -528,8 +558,8 @@ def test_run_clustering_quiet_suppresses_progress(
             "ref_start": [1, 1, 1, 1],
             "ref_end": [50, 50, 50, 50],
         }
-    ).write_parquet(alignments_dir / "bowtie2.parquet")
-    _write_sam_header(alignments_dir / "bowtie2.sam", ["refA", "refB"])
+    ).write_parquet(alignments_dir / "bowtie2" / "bowtie2.parquet")
+    _write_bam_header(alignments_dir / "bowtie2" / "bowtie2.bam", ["refA", "refB"])
     clusters_dir = tmp_path / "clusters"
 
     run_clustering(

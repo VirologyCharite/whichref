@@ -239,8 +239,8 @@ def _build_member(
     thumbnail_path = coverage_dir / f"{aligner_name}_{safe_ref}.png"
     if not quiet:
         print(f"{aligner_name}: generating reference coverage depth plot for {ref}")
-    write_coverage_dot_plot(ref, dot_rows, plot_path)
-    write_coverage_thumbnail(dot_rows, thumbnail_path)
+    write_coverage_dot_plot(ref, dot_rows, length, plot_path)
+    write_coverage_thumbnail(dot_rows, length, thumbnail_path)
 
     return {
         "reference": ref,
@@ -339,12 +339,12 @@ def run_clustering(
     coverage_dir = clusters_dir / "coverage-dot-plots"
     result: ClusterResult = {}
     for name in aligner_names:
-        parquet_path = alignments_dir / f"{name}.parquet"
-        sam_path = alignments_dir / f"{name}.sam"
+        parquet_path = alignments_dir / name / f"{name}.parquet"
+        bam_path = alignments_dir / name / f"{name}.bam"
         read_sets = load_reference_read_sets(parquet_path)
         original_read_sets = dict(read_sets)
         spans = load_reference_spans(parquet_path)
-        reference_lengths = read_header_reference_lengths(sam_path)
+        reference_lengths = read_header_reference_lengths(bam_path)
         original_read_counts = {
             ref: len(reads) for ref, reads in original_read_sets.items()
         }
@@ -387,7 +387,7 @@ def run_clustering(
             quiet,
         )
 
-        all_reference_names = read_header_reference_names(sam_path)
+        all_reference_names = read_header_reference_names(bam_path)
         unmatched = sorted(set(all_reference_names) - set(original_read_counts))
 
         result[name] = {

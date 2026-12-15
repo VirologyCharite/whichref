@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from whichref.aligners.base import Aligner
+from whichref.aligners.base import Aligner, ReadGroup
 
 
 class Bowtie2Aligner(Aligner):
@@ -27,7 +27,7 @@ class Bowtie2Aligner(Aligner):
         build_args: list[str],
         threads: int,
     ) -> tuple[list[str], Path]:
-        index_prefix = index_dir / "index"
+        index_prefix = self.index_prefix(index_dir)
         return (
             [
                 "bowtie2-build",
@@ -47,15 +47,21 @@ class Bowtie2Aligner(Aligner):
         reads2: Path | None,
         match_args: list[str],
         threads: int,
+        read_group: ReadGroup | None,
     ) -> list[str]:
         args = [
             "bowtie2",
             "--threads",
             str(threads),
-            *match_args,
-            "-x",
-            str(index_prefix),
         ]
+        if read_group:
+            for tag, value in read_group:
+                if tag == "ID":
+                    args += ["--rg-id", value]
+            for tag, value in read_group:
+                if tag != "ID":
+                    args += ["--rg", f"{tag}:{value}"]
+        args += [*match_args, "-x", str(index_prefix)]
         if reads2 is not None:
             args += ["-1", str(reads1), "-2", str(reads2)]
         else:

@@ -6,7 +6,9 @@ import numpy as np
 import pytest
 
 from whichref.plots import (
-    _dot_plot_points,
+    MAX_INDIVIDUAL_READS_FOR_DOT_PLOT,
+    _assign_pileup_rows,
+    _pileup_line_segments,
     compute_depth_array,
     coverage_statistics,
     jaccard_matrix,
@@ -88,43 +90,38 @@ def test_coverage_statistics_breadth_fully_and_never_covered() -> None:
     assert coverage_statistics(np.array([0, 0, 0])).breadth_pct == pytest.approx(0.0)
 
 
-def test_dot_plot_points_stacks_by_position() -> None:
-    rows = [
-        ("r1", 1, 2, True),
-        ("r2", 2, 3, False),
-    ]
-    xs, ys, survived_flags, read_ids = _dot_plot_points(rows)
-    points = sorted(zip(xs, ys, survived_flags, read_ids))
-    assert points == [
-        (1, 0, True, "r1"),
-        (2, 0, True, "r1"),
-        (2, 1, False, "r2"),
-        (3, 0, False, "r2"),
-    ]
-    # Position 2 is covered by both reads -> two distinct y levels there.
-    position_two_ys = {y for x, y in zip(xs, ys) if x == 2}
-    assert position_two_ys == {0, 1}
+def test_assign_pileup_rows_reuses_finished_row() -> None:
+    # (1, 3) and (4, 6) don't overlap, so the second should reuse row 0
+    # rather than being given its own row.
+    row_of, row_count = _assign_pileup_rows([(1, 3), (4, 6)])
+    assert row_of == [0, 0]
+    assert row_count == 1
 
 
-def test_dot_plot_points_puts_surviving_reads_at_the_bottom() -> None:
-    # The subtracted (red) read is listed first, but surviving (blue)
-    # reads must still end up at the lower y level at every position.
-    rows = [
-        ("subtracted", 1, 3, False),
-        ("surviving", 1, 3, True),
-    ]
-    xs, ys, survived_flags, read_ids = _dot_plot_points(rows)
-    by_position: dict[int, dict[str, int]] = {}
-    for x, y, read_id in zip(xs, ys, read_ids):
-        by_position.setdefault(x, {})[read_id] = y
-    for position in (1, 2, 3):
-        assert by_position[position]["surviving"] < by_position[position]["subtracted"]
+def test_assign_pileup_rows_gives_overlapping_spans_different_rows() -> None:
+    row_of, row_count = _assign_pileup_rows([(1, 5), (2, 6), (3, 7)])
+    assert row_count == 3
+    assert len(set(row_of)) == 3
+
+
+def test_pileup_line_segments_one_segment_per_read() -> None:
+    pileup = _pileup_line_segments([("r1", 1, 3), ("r2", 4, 6)])
+    # Both reads fit on one row and each segment ends in a None separator.
+    assert pileup.row_count == 1
+    assert pileup.xs == [1, 3, None, 4, 6, None]
+    assert pileup.ys == [0, 0, None, 0, 0, None]
+    assert pileup.texts == ["r1", "r1", "", "r2", "r2", ""]
+
+
+def test_pileup_line_segments_row_offset() -> None:
+    pileup = _pileup_line_segments([("r1", 1, 3)], row_offset=5)
+    assert pileup.ys == [5, 5, None]
 
 
 def test_write_coverage_dot_plot_creates_file(tmp_path: Path) -> None:
     rows = [("r1", 1, 10, True), ("r2", 5, 15, False)]
     output_path = tmp_path / "coverage" / "refA.html"
-    write_coverage_dot_plot("refA", rows, output_path)
+    write_coverage_dot_plot("refA", rows, 20, output_path)
     assert output_path.is_file()
     html = output_path.read_text()
     assert "Read coverage: refA" in html
@@ -137,15 +134,53 @@ def test_write_coverage_dot_plot_creates_file(tmp_path: Path) -> None:
 def test_write_coverage_dot_plot_omits_absent_trace(tmp_path: Path) -> None:
     rows = [("r1", 1, 10, True)]
     output_path = tmp_path / "coverage" / "refA.html"
-    write_coverage_dot_plot("refA", rows, output_path)
+    write_coverage_dot_plot("refA", rows, 20, output_path)
     html = output_path.read_text()
     assert "Surviving reads" in html
     assert "Subtracted reads" not in html
 
 
+def test_write_coverage_dot_plot_falls_back_to_histogram_past_cap(
+    tmp_path: Path,
+) -> None:
+    rows = [
+        (f"r{i}", 1, 5, i % 2 == 0)
+        for i in range(MAX_INDIVIDUAL_READS_FOR_DOT_PLOT + 1)
+    ]
+    output_path = tmp_path / "coverage" / "refA.html"
+    write_coverage_dot_plot("refA", rows, 10, output_path)
+    html = output_path.read_text()
+    # The histogram fallback says how many reads it's summarizing and
+    # renders bars, not per-read lines.
+    assert f"{len(rows):,} reads" in html
+    assert "showing counts, not per-read identity" in html
+
+
+def test_write_coverage_dot_plot_stays_under_cap_uses_lines(tmp_path: Path) -> None:
+    rows = [
+        (f"r{i}", 1, 5, True) for i in range(MAX_INDIVIDUAL_READS_FOR_DOT_PLOT)
+    ]
+    output_path = tmp_path / "coverage" / "refA.html"
+    write_coverage_dot_plot("refA", rows, 10, output_path)
+    html = output_path.read_text()
+    assert "showing counts" not in html
+
+
 def test_write_coverage_thumbnail_creates_file(tmp_path: Path) -> None:
     rows = [("r1", 1, 10, True), ("r2", 5, 15, False)]
     output_path = tmp_path / "coverage" / "refA.png"
-    write_coverage_thumbnail(rows, output_path)
+    write_coverage_thumbnail(rows, 20, output_path)
     assert output_path.is_file()
+
+
+def test_write_coverage_thumbnail_falls_back_to_histogram_past_cap(
+    tmp_path: Path,
+) -> None:
+    rows = [
+        (f"r{i}", 1, 5, True) for i in range(MAX_INDIVIDUAL_READS_FOR_DOT_PLOT + 1)
+    ]
+    output_path = tmp_path / "coverage" / "refA.png"
+    write_coverage_thumbnail(rows, 10, output_path)
+    assert output_path.is_file()
+    assert output_path.stat().st_size > 0
     assert output_path.stat().st_size > 0
