@@ -12,6 +12,7 @@ from whichref.plots import (
     write_coverage_dot_plot,
     write_coverage_thumbnail,
     write_jaccard_heatmap,
+    write_jaccard_heatmap_pair,
 )
 from whichref.sam import read_header_reference_lengths, read_header_reference_names
 
@@ -200,12 +201,12 @@ def _format_subtractions(subtracted: dict[int, int]) -> str:
     total = sum(subtracted.values())
     if len(subtracted) == 1:
         (cluster_id,) = subtracted
-        return f"{total}: all by cluster {cluster_id}"
+        return f"{total:,}: all by cluster {cluster_id}"
     parts = ", ".join(
-        f"{count} by cluster {cluster_id}"
+        f"{count:,} by cluster {cluster_id}"
         for cluster_id, count in sorted(subtracted.items())
     )
-    return f"{total}: {parts}"
+    return f"{total:,}: {parts}"
 
 
 def _build_member(
@@ -293,7 +294,17 @@ def _build_cluster_details(
                     f"{aligner_name}: generating cluster heatmap for cluster "
                     f"{cluster_id} ({len(members_sorted)} references)"
                 )
-            write_jaccard_heatmap(members_sorted, read_sets, heatmap_path)
+            if cluster_id == 0:
+                # Cluster 0 is formed before any subtraction can happen (it
+                # has no earlier cluster to subtract from it -- see
+                # report.py's own show_subtractions check), so its original
+                # and current read sets are always identical; one heatmap
+                # says everything a pair would.
+                write_jaccard_heatmap(members_sorted, read_sets, heatmap_path)
+            else:
+                write_jaccard_heatmap_pair(
+                    members_sorted, original_read_sets, read_sets, heatmap_path
+                )
         member_read_sets = (read_sets[ref] for ref in members_sorted)
         total_reads = len(frozenset().union(*member_read_sets))
         original_member_read_sets = (

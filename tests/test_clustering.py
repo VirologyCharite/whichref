@@ -34,16 +34,29 @@ def _write_bam_header(bam_path: Path, reference_names: list[str]) -> None:
     )
 
 
+def _png_width(path: Path) -> int:
+    """The pixel width from a PNG's IHDR chunk, with no extra dependency."""
+    data = path.read_bytes()
+    return int.from_bytes(data[16:20], "big")
+
+
 def test_format_subtractions_empty() -> None:
     assert _format_subtractions({}) == ""
 
 
 def test_format_subtractions_single_cluster() -> None:
-    assert _format_subtractions({0: 3024}) == "3024: all by cluster 0"
+    assert _format_subtractions({0: 3024}) == "3,024: all by cluster 0"
 
 
 def test_format_subtractions_multiple_clusters() -> None:
     assert _format_subtractions({2: 5, 0: 3}) == "8: 3 by cluster 0, 5 by cluster 2"
+
+
+def test_format_subtractions_formats_large_counts_with_commas() -> None:
+    assert (
+        _format_subtractions({2: 5000, 0: 300000})
+        == "305,000: 300,000 by cluster 0, 5,000 by cluster 2"
+    )
 
 
 def test_load_reference_read_sets(tmp_path: Path) -> None:
@@ -299,6 +312,63 @@ def test_run_clustering_generates_heatmap_for_multi_member_cluster(
         )
         assert member["coverage_plot_path"].is_file()
         assert member["coverage_thumbnail_path"].is_file()
+
+
+@requires_samtools
+def test_run_clustering_cluster_zero_gets_single_heatmap_others_get_pair(
+    tmp_path: Path,
+) -> None:
+    # refA/refB (10 reads each, Jaccard 0.67) form the larger, first
+    # cluster (cluster_id 0). refC/refD (4 reads each, Jaccard 0.6) form a
+    # later cluster, sharing no reads at all with refA/refB. Neither
+    # cluster actually has anything subtracted, but cluster_id 0 can never
+    # have subtraction even in principle, so only its heatmap should be a
+    # single panel.
+    pairs = (
+        [(f"a{i}", "refA") for i in range(10)]
+        + [(f"a{i}", "refB") for i in range(8)]
+        + [("b0", "refB"), ("b1", "refB")]
+        + [(f"c{i}", "refC") for i in range(4)]
+        + [("c0", "refD"), ("c1", "refD"), ("c2", "refD"), ("d0", "refD")]
+    )
+    read_ids = [read_id for read_id, _ in pairs]
+    references = [reference for _, reference in pairs]
+    alignments_dir = tmp_path / "alignments"
+    (alignments_dir / "bowtie2").mkdir(parents=True)
+    pl.DataFrame(
+        {
+            "read_id": read_ids,
+            "mate": [1] * len(read_ids),
+            "reference": references,
+            "score": [50] * len(read_ids),
+            "ref_start": [1] * len(read_ids),
+            "ref_end": [50] * len(read_ids),
+        }
+    ).write_parquet(alignments_dir / "bowtie2" / "bowtie2.parquet")
+    _write_bam_header(
+        alignments_dir / "bowtie2" / "bowtie2.bam", ["refA", "refB", "refC", "refD"]
+    )
+    clusters_dir = tmp_path / "clusters"
+
+    result = run_clustering(
+        aligner_names=["bowtie2"],
+        alignments_dir=alignments_dir,
+        clusters_dir=clusters_dir,
+        cluster_method="size-filtering",
+        merge_threshold=0.5,
+    )
+
+    details = result["bowtie2"]["details"]
+    assert len(details) == 2
+    details_by_id = {detail["cluster_id"]: detail for detail in details}
+    assert details_by_id[0]["heatmap_path"] is not None
+    assert details_by_id[1]["heatmap_path"] is not None
+
+    width_cluster0 = _png_width(details_by_id[0]["heatmap_path"])
+    width_cluster1 = _png_width(details_by_id[1]["heatmap_path"])
+    # The non-zero cluster's heatmap is a side-by-side pair (original +
+    # after-subtraction panels), so it's roughly twice as wide.
+    assert width_cluster1 > width_cluster0 * 1.5
 
 
 @requires_samtools

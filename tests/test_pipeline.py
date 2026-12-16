@@ -21,6 +21,7 @@ from whichref.pipeline import (
     check_basenames,
     check_index_built,
     check_safe_to_align,
+    check_safe_to_cluster,
     check_safe_to_index,
     check_samtools_available,
     merge_align,
@@ -127,6 +128,33 @@ def test_check_safe_to_index_raises_when_clusters_exist(tmp_path: Path) -> None:
     (clusters_dir / "bowtie2.parquet").write_bytes(b"")
     with pytest.raises(DownstreamOutputsExistError):
         check_safe_to_index(working_dir)
+
+
+def test_check_safe_to_index_force_skips_the_check(tmp_path: Path) -> None:
+    working_dir = tmp_path / "out"
+    clusters_dir = working_dir / "clusters"
+    clusters_dir.mkdir(parents=True)
+    (clusters_dir / "bowtie2.parquet").write_bytes(b"")
+    check_safe_to_index(working_dir, force=True)  # does not raise
+
+
+def test_check_safe_to_cluster_ok_when_empty(tmp_path: Path) -> None:
+    check_safe_to_cluster(tmp_path / "clusters")  # does not raise
+
+
+def test_check_safe_to_cluster_raises_when_output_exists(tmp_path: Path) -> None:
+    clusters_dir = tmp_path / "clusters"
+    clusters_dir.mkdir(parents=True)
+    (clusters_dir / "bowtie2.parquet").write_bytes(b"")
+    with pytest.raises(OutputExistsError):
+        check_safe_to_cluster(clusters_dir)
+
+
+def test_check_safe_to_cluster_force_skips_the_check(tmp_path: Path) -> None:
+    clusters_dir = tmp_path / "clusters"
+    clusters_dir.mkdir(parents=True)
+    (clusters_dir / "bowtie2.parquet").write_bytes(b"")
+    check_safe_to_cluster(clusters_dir, force=True)  # does not raise
 
 
 def test_plan_indexes_does_not_touch_disk(tmp_path: Path) -> None:

@@ -163,6 +163,44 @@ def test_run_index_rejects_when_alignments_already_exist(
     assert "already has output" in capsys.readouterr().err
 
 
+def test_default_force_false(reference: Path, tmp_path: Path) -> None:
+    args = build_parser().parse_args(
+        ["index", "--reference", str(reference), "--working-dir", str(tmp_path / "out")]
+    )
+    assert args.force is False
+
+
+@requires_bowtie2
+def test_run_index_force_rebuilds_despite_existing_alignments(
+    reference: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    working_dir = tmp_path / "out"
+    alignments_dir = working_dir / "alignments" / "bowtie2"
+    alignments_dir.mkdir(parents=True)
+    (alignments_dir / "sample.bam").write_bytes(b"")
+
+    args = build_parser().parse_args(
+        [
+            "index",
+            "--reference",
+            str(reference),
+            "--working-dir",
+            str(working_dir),
+            "--aligners",
+            "bowtie2",
+            "--force",
+        ]
+    )
+    run_index(args)  # does not raise
+
+    output = capsys.readouterr().out
+    assert "bowtie2: index built at" in output
+    assert (working_dir / "index" / "bowtie2" / "build.stdout").is_file()
+    # The pre-existing alignment output is untouched -- --force only skips
+    # the safety check, it doesn't clean anything up.
+    assert (alignments_dir / "sample.bam").is_file()
+
+
 def test_run_index_missing_executable_rejected(
     reference: Path,
     tmp_path: Path,

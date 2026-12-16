@@ -2,19 +2,23 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import matplotlib.pyplot as plt
 import numpy as np
 import pytest
 
 from whichref.plots import (
     MAX_INDIVIDUAL_READS_FOR_DOT_PLOT,
     _assign_pileup_rows,
+    _draw_jaccard_panel,
     _pileup_line_segments,
     compute_depth_array,
     coverage_statistics,
+    jaccard_counts,
     jaccard_matrix,
     write_coverage_dot_plot,
     write_coverage_thumbnail,
     write_jaccard_heatmap,
+    write_jaccard_heatmap_pair,
 )
 
 
@@ -36,6 +40,57 @@ def test_jaccard_matrix() -> None:
     np.testing.assert_allclose(matrix, expected)
 
 
+def test_jaccard_counts() -> None:
+    read_sets = {
+        "refA": frozenset({"r1", "r2", "r3"}),
+        "refB": frozenset({"r1", "r2", "r4"}),
+        "refC": frozenset({"r5"}),
+    }
+    counts = jaccard_counts(["refA", "refB", "refC"], read_sets)
+
+    # refA/refB: intersection {r1, r2} = 2, union {r1,r2,r3,r4} = 4.
+    assert counts[0][1] == (2, 4)
+    assert counts[1][0] == (2, 4)
+    # refA/refC: no overlap.
+    assert counts[0][2] == (0, 4)
+    # Diagonal: a reference against itself is its own size over itself.
+    assert counts[0][0] == (3, 3)
+    assert counts[2][2] == (1, 1)
+
+
+def test_jaccard_counts_matches_jaccard_matrix() -> None:
+    read_sets = {
+        "refA": frozenset(range(10)),
+        "refB": frozenset(range(5, 15)),
+        "refC": frozenset(range(20, 25)),
+    }
+    members = ["refA", "refB", "refC"]
+    matrix = jaccard_matrix(members, read_sets)
+    counts = jaccard_counts(members, read_sets)
+    for i in range(len(members)):
+        for j in range(len(members)):
+            intersection_size, union_size = counts[i][j]
+            expected = intersection_size / union_size if union_size else 0.0
+            assert matrix[i, j] == pytest.approx(expected)
+
+
+def test_jaccard_panel_formats_fraction_with_commas() -> None:
+    read_sets = {
+        "refA": frozenset(range(123456)),
+        "refB": frozenset(range(60000, 183456)),
+    }
+    fig, ax = plt.subplots()
+    try:
+        _draw_jaccard_panel(
+            ax, ["refA", "refB"], read_sets, title="", show_colorbar=True
+        )
+        texts = {t.get_text() for t in ax.texts}
+    finally:
+        plt.close(fig)
+    assert "123,456/123,456" in texts
+    assert "63,456/183,456" in texts
+
+
 def test_jaccard_matrix_is_symmetric() -> None:
     read_sets = {
         "refA": frozenset(range(10)),
@@ -55,6 +110,23 @@ def test_write_jaccard_heatmap_creates_file(tmp_path: Path) -> None:
     }
     output_path = tmp_path / "plots" / "heatmap.png"
     write_jaccard_heatmap(["refA", "refB"], read_sets, output_path)
+    assert output_path.is_file()
+    assert output_path.stat().st_size > 0
+
+
+def test_write_jaccard_heatmap_pair_creates_file(tmp_path: Path) -> None:
+    original_read_sets = {
+        "refA": frozenset({"r1", "r2", "r3", "r9"}),
+        "refB": frozenset({"r1", "r2", "r4", "r9"}),
+    }
+    read_sets = {
+        "refA": frozenset({"r1", "r2", "r3"}),
+        "refB": frozenset({"r1", "r2", "r4"}),
+    }
+    output_path = tmp_path / "plots" / "heatmap_pair.png"
+    write_jaccard_heatmap_pair(
+        ["refA", "refB"], original_read_sets, read_sets, output_path
+    )
     assert output_path.is_file()
     assert output_path.stat().st_size > 0
 

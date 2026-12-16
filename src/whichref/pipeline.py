@@ -98,14 +98,27 @@ def _has_outputs(directory: Path) -> bool:
     return directory.is_dir() and any(directory.iterdir())
 
 
-def check_safe_to_index(working_dir: Path) -> None:
+def check_safe_to_cluster(clusters_dir: Path, force: bool = False) -> None:
+    """Raise if clusters_dir already has output, unless force is set."""
+    if force:
+        return
+    if _has_outputs(clusters_dir):
+        raise OutputExistsError(
+            f"'{clusters_dir}' already has cluster output (pass --force to overwrite)"
+        )
+
+
+def check_safe_to_index(working_dir: Path, force: bool = False) -> None:
     """Raise if 'alignments' or 'clusters' already has output under it."""
+    if force:
+        return
     alignments_dir = working_dir / "alignments"
     clusters_dir = working_dir / "clusters"
     if _has_outputs(alignments_dir) or _has_outputs(clusters_dir):
         raise DownstreamOutputsExistError(
             f"refusing to (re)build the index under {working_dir}: "
-            "'alignments' and/or 'clusters' already has output built from it"
+            "'alignments' and/or 'clusters' already has output built from it "
+            "(pass --force to rebuild anyway)"
         )
 
 

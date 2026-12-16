@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import html
+import re
 from pathlib import Path
 
 from whichref.clustering import (
@@ -11,6 +12,22 @@ from whichref.clustering import (
 )
 from whichref.pipeline import MergeResult
 from whichref.plots import SUBTRACTED_COLOR
+
+_CLUSTER_REFERENCE_RE = re.compile(r"cluster (\d+)")
+
+
+def _display_cluster_id(cluster_id: int) -> int:
+    """The page numbers clusters from 1; cluster_id itself stays 0-indexed
+    everywhere else (file names, the console, the parquet output)."""
+    return cluster_id + 1
+
+
+def _renumber_subtraction_text(text: str) -> str:
+    """Shift the 0-indexed "cluster N" references _format_subtractions
+    bakes into its text to the 1-indexed numbers the page displays."""
+    return _CLUSTER_REFERENCE_RE.sub(
+        lambda match: f"cluster {int(match.group(1)) + 1}", text
+    )
 
 _PAGE_TEMPLATE = """\
 <!doctype html>
@@ -26,7 +43,7 @@ _PAGE_TEMPLATE = """\
   td:first-child, th:first-child {{ text-align: left; }}
   caption {{ text-align: left; font-weight: bold; margin-bottom: 0.5rem; }}
   .cluster {{ margin-top: 1.5rem; }}
-  .cluster .heatmap {{ max-width: 500px; display: block; margin-top: 0.5rem; }}
+  .cluster .heatmap {{ max-width: 1000px; display: block; margin-top: 0.5rem; }}
   .thumbnail {{ max-width: 120px; max-height: 40px; vertical-align: middle; }}
   .mono {{ font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; }}
   .stacked div {{ line-height: 1.3; }}
@@ -160,7 +177,9 @@ def _render_member_row(
         "</a></td>"
     )
     subtractions_cell = (
-        f"<td>{html.escape(member['subtractions'])}</td>" if show_subtractions else ""
+        f"<td>{html.escape(_renumber_subtraction_text(member['subtractions']))}</td>"
+        if show_subtractions
+        else ""
     )
     read_count_cell = _stacked_cell(
         f'{member["read_count"]:,}', f'{member["original_read_count"]:,}', show_split
@@ -274,9 +293,10 @@ def _render_cluster_detail(
         )
     else:
         reads_text = _pluralize(total_reads, "read")
+    cluster_number = _display_cluster_id(detail["cluster_id"])
     return (
         '<div class="cluster">'
-        f"<h3>{html.escape(aligner)} cluster {detail['cluster_id']}: "
+        f"<h3>{html.escape(aligner)} cluster {cluster_number}: "
         f"{references_text}, {reads_text}</h3>"
         f"{table}{image}"
         "</div>"
@@ -289,7 +309,9 @@ def _render_zero_after_subtraction(entries: list[ZeroReadEntry]) -> str:
     rows = "\n".join(
         f"<tr><td>{html.escape(entry['reference'])}</td>"
         f'<td class="mono">{entry["original_read_count"]}</td>'
-        f"<td>{html.escape(entry['subtractions'])}</td></tr>"
+        "<td>"
+        f"{html.escape(_renumber_subtraction_text(entry['subtractions']))}"
+        "</td></tr>"
         for entry in entries
     )
     table = (
@@ -324,6 +346,7 @@ def write_cluster_report(
     metadata: dict[str, dict[str, str]] | None = None,
     metadata_columns: list[str] | None = None,
     metadata_is_numeric: dict[str, bool] | None = None,
+    title: str | None = None,
 ) -> None:
     metadata = metadata or {}
     metadata_columns = metadata_columns or []
@@ -367,4 +390,5 @@ def write_cluster_report(
     )
     body = f"{summary_table}\n{sections}"
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(_PAGE_TEMPLATE.format(title="whichref: cluster", body=body))
+    page_title = html.escape(title) if title else "whichref: cluster"
+    output_path.write_text(_PAGE_TEMPLATE.format(title=page_title, body=body))

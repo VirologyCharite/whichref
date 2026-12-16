@@ -21,22 +21,85 @@ CoverageRow = tuple[str, int, int, bool]
 MAX_INDIVIDUAL_READS_FOR_DOT_PLOT = 5000
 
 
+def jaccard_counts(
+    members: list[str], read_sets: dict[str, frozenset[str]]
+) -> list[list[tuple[int, int]]]:
+    """Pairwise (intersection, union) read-set sizes behind each similarity."""
+    size = len(members)
+    counts = [[(0, 0)] * size for _ in range(size)]
+    for i, ref_i in enumerate(members):
+        reads_i = read_sets[ref_i]
+        counts[i][i] = (len(reads_i), len(reads_i))
+        for j in range(i + 1, size):
+            reads_j = read_sets[members[j]]
+            intersection_size = len(reads_i & reads_j)
+            union_size = len(reads_i | reads_j)
+            counts[i][j] = (intersection_size, union_size)
+            counts[j][i] = (intersection_size, union_size)
+    return counts
+
+
 def jaccard_matrix(
     members: list[str], read_sets: dict[str, frozenset[str]]
 ) -> np.ndarray:
     """Pairwise Jaccard similarity of read sets among the given references."""
+    counts = jaccard_counts(members, read_sets)
     size = len(members)
     matrix = np.zeros((size, size))
-    for i, ref_i in enumerate(members):
-        reads_i = read_sets[ref_i]
-        matrix[i, i] = 1.0
-        for j in range(i + 1, size):
-            reads_j = read_sets[members[j]]
-            union_size = len(reads_i | reads_j)
-            value = len(reads_i & reads_j) / union_size if union_size else 0.0
-            matrix[i, j] = value
-            matrix[j, i] = value
+    for i in range(size):
+        for j in range(size):
+            intersection_size, union_size = counts[i][j]
+            matrix[i, j] = intersection_size / union_size if union_size else 0.0
     return matrix
+
+
+def _draw_jaccard_panel(
+    ax: plt.Axes,
+    members: list[str],
+    read_sets: dict[str, frozenset[str]],
+    title: str,
+    show_colorbar: bool,
+) -> None:
+    """Draw one annotated Jaccard-similarity heatmap onto ax.
+
+    Each cell shows its similarity and, underneath it in smaller text,
+    the intersection/union read-count fraction behind it.
+    """
+    matrix = jaccard_matrix(members, read_sets)
+    counts = jaccard_counts(members, read_sets)
+    sns.heatmap(
+        matrix,
+        xticklabels=members,
+        yticklabels=members,
+        annot=False,
+        cmap="viridis",
+        vmin=0,
+        vmax=1,
+        square=True,
+        cbar=show_colorbar,
+        cbar_kws={"label": "Jaccard similarity"},
+        ax=ax,
+    )
+    for i in range(len(members)):
+        for j in range(len(members)):
+            intersection_size, union_size = counts[i][j]
+            ax.text(
+                j + 0.5,
+                i + 0.38,
+                f"{matrix[i, j]:.2f}",
+                ha="center",
+                va="center",
+                fontsize=10,
+            )
+            ax.text(
+                j + 0.5,
+                i + 0.68,
+                f"{intersection_size:,}/{union_size:,}",
+                ha="center",
+                va="center",
+                fontsize=7,
+            )
+    ax.set_title(title)
 
 
 def write_jaccard_heatmap(
@@ -44,23 +107,34 @@ def write_jaccard_heatmap(
     read_sets: dict[str, frozenset[str]],
     output_path: Path,
 ) -> None:
-    """Save an annotated Jaccard-similarity heatmap for a set of references."""
-    matrix = jaccard_matrix(members, read_sets)
+    """Save a single annotated Jaccard-similarity heatmap."""
     width = max(4.5, len(members) * 0.7 + 1.0)
     height = max(4.0, len(members) * 0.7)
     fig, ax = plt.subplots(figsize=(width, height))
-    sns.heatmap(
-        matrix,
-        xticklabels=members,
-        yticklabels=members,
-        annot=True,
-        fmt=".2f",
-        cmap="viridis",
-        vmin=0,
-        vmax=1,
-        square=True,
-        cbar_kws={"label": "Jaccard similarity"},
-        ax=ax,
+    _draw_jaccard_panel(ax, members, read_sets, title="", show_colorbar=True)
+    fig.tight_layout()
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(output_path, dpi=150)
+    plt.close(fig)
+
+
+def write_jaccard_heatmap_pair(
+    members: list[str],
+    original_read_sets: dict[str, frozenset[str]],
+    read_sets: dict[str, frozenset[str]],
+    output_path: Path,
+) -> None:
+    """Save a pair of Jaccard-similarity heatmaps side by side: original
+    read sets on the left, current (post-subtraction) read sets on the
+    right, both over the same members in the same order."""
+    panel_width = max(4.5, len(members) * 0.7 + 1.0)
+    height = max(4.0, len(members) * 0.7)
+    fig, (ax_left, ax_right) = plt.subplots(1, 2, figsize=(panel_width * 2, height))
+    _draw_jaccard_panel(
+        ax_left, members, original_read_sets, "Original reads", show_colorbar=False
+    )
+    _draw_jaccard_panel(
+        ax_right, members, read_sets, "After subtraction", show_colorbar=True
     )
     fig.tight_layout()
     output_path.parent.mkdir(parents=True, exist_ok=True)

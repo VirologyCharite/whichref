@@ -93,6 +93,12 @@ def add_index_subcommand(subparsers: argparse._SubParsersAction) -> None:
         help="Extra arguments passed to 'bwa index'.",
     )
     parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Rebuild even if 'alignments' and/or 'clusters' already has "
+        "output built from this index.",
+    )
+    parser.add_argument(
         "-n",
         "--dry-run",
         action="store_true",
@@ -137,7 +143,7 @@ def run_index(args: argparse.Namespace) -> None:
 
     args.working_dir.mkdir(parents=True, exist_ok=True)
     try:
-        check_safe_to_index(args.working_dir)
+        check_safe_to_index(args.working_dir, force=args.force)
     except DownstreamOutputsExistError as error:
         print(f"error: {error}", file=sys.stderr)
         raise SystemExit(1) from error

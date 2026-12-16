@@ -8,6 +8,7 @@ from pathlib import Path
 from whichref.clustering import CLUSTER_METHODS, DEFAULT_CLUSTER_METHOD, run_clustering
 from whichref.metadata import load_reference_metadata
 from whichref.params import write_params_toml
+from whichref.pipeline import OutputExistsError, check_safe_to_cluster
 from whichref.report import write_cluster_report
 
 
@@ -99,6 +100,16 @@ def add_cluster_subcommand(subparsers: argparse._SubParsersAction) -> None:
             "reference."
         ),
     )
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite the 'clusters' directory's existing output.",
+    )
+    parser.add_argument(
+        "--title",
+        help="Title for the HTML report (index.html), in place of the "
+        "default 'whichref: cluster'.",
+    )
     parser.set_defaults(func=run_cluster)
 
 
@@ -135,6 +146,12 @@ def run_cluster(args: argparse.Namespace) -> None:
         )
 
     clusters_dir = args.working_dir / "clusters"
+    try:
+        check_safe_to_cluster(clusters_dir, force=args.force)
+    except OutputExistsError as error:
+        print(f"error: {error}", file=sys.stderr)
+        raise SystemExit(1) from error
+
     result = run_clustering(
         aligner_names=aligner_names,
         alignments_dir=alignments_dir,
@@ -174,6 +191,7 @@ def run_cluster(args: argparse.Namespace) -> None:
         metadata=metadata,
         metadata_columns=metadata_columns,
         metadata_is_numeric=metadata_is_numeric,
+        title=args.title,
     )
     write_params_toml(
         command=["whichref", *sys.argv[1:]],

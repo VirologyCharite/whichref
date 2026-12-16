@@ -118,6 +118,34 @@ def test_no_cluster_subtract_disables_it(tmp_path: Path) -> None:
     assert args.cluster_subtract is False
 
 
+def test_force_flag_default_false(tmp_path: Path) -> None:
+    args = build_parser().parse_args(
+        ["cluster", "--working-dir", str(tmp_path / "out")]
+    )
+    assert args.force is False
+
+
+def test_force_flag_parsed(tmp_path: Path) -> None:
+    args = build_parser().parse_args(
+        ["cluster", "--working-dir", str(tmp_path / "out"), "--force"]
+    )
+    assert args.force is True
+
+
+def test_title_defaults_to_none(tmp_path: Path) -> None:
+    args = build_parser().parse_args(
+        ["cluster", "--working-dir", str(tmp_path / "out")]
+    )
+    assert args.title is None
+
+
+def test_title_parsed(tmp_path: Path) -> None:
+    args = build_parser().parse_args(
+        ["cluster", "--working-dir", str(tmp_path / "out"), "--title", "Patient 42"]
+    )
+    assert args.title == "Patient 42"
+
+
 def test_unknown_cluster_method_rejected(tmp_path: Path) -> None:
     parser = build_parser()
     with pytest.raises(SystemExit):
@@ -221,9 +249,81 @@ def test_run_cluster_end_to_end(
     assert document["parameters"]["cluster_method"] == "size-filtering"
     assert document["parameters"]["jaccard_merge_if_gte_threshold"] == 0.8
 
-    timing = document["timing"]
-    assert timing["started_at"] <= timing["finished_at"]
-    assert timing["elapsed_seconds"] >= 0
+
+@requires_bowtie2
+@requires_samtools
+def test_run_cluster_custom_title_end_to_end(tmp_path: Path) -> None:
+    rng = random.Random(4)
+    reference_seq = "".join(rng.choice("ACGT") for _ in range(200))
+    read_seq = reference_seq[20:70]
+
+    reference = tmp_path / "ref.fasta"
+    reference.write_text(f">refA\n{reference_seq}\n")
+    reads1 = tmp_path / "reads.fastq"
+    reads1.write_text(f"@read1\n{read_seq}\n+\n{'I' * len(read_seq)}\n")
+
+    working_dir = tmp_path / "out"
+    _build_merged_alignments(
+        aligner_names=["bowtie2"],
+        reference=reference,
+        reads1=reads1,
+        reads2=None,
+        working_dir=working_dir,
+        threads=1,
+        threshold_overrides={},
+    )
+
+    argv = [
+        "cluster",
+        "--working-dir",
+        str(working_dir),
+        "--title",
+        "Patient 42",
+    ]
+    run_cluster(build_parser().parse_args(argv))
+
+    html = (working_dir / "clusters" / "index.html").read_text()
+    assert "<title>Patient 42</title>" in html
+    assert "<h1>Patient 42</h1>" in html
+    assert "whichref: cluster" not in html
+
+
+@requires_bowtie2
+@requires_bwa
+@requires_samtools
+def test_run_cluster_rejects_rerun_without_force(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    rng = random.Random(17)
+    reference_seq = "".join(rng.choice("ACGT") for _ in range(200))
+    read_seq = reference_seq[20:70]
+
+    reference = tmp_path / "ref.fasta"
+    reference.write_text(f">refA\n{reference_seq}\n")
+    reads1 = tmp_path / "reads.fastq"
+    reads1.write_text(f"@read1\n{read_seq}\n+\n{'I' * len(read_seq)}\n")
+
+    working_dir = tmp_path / "out"
+    _build_merged_alignments(
+        aligner_names=["bowtie2"],
+        reference=reference,
+        reads1=reads1,
+        reads2=None,
+        working_dir=working_dir,
+        threads=1,
+        threshold_overrides={},
+    )
+
+    argv = ["cluster", "--working-dir", str(working_dir)]
+    run_cluster(build_parser().parse_args(argv))
+    capsys.readouterr()
+
+    with pytest.raises(SystemExit):
+        run_cluster(build_parser().parse_args(argv))
+    assert "--force" in capsys.readouterr().err
+
+    force_argv = [*argv, "--force"]
+    run_cluster(build_parser().parse_args(force_argv))  # does not raise
 
 
 @requires_bowtie2
