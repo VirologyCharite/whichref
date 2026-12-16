@@ -4,12 +4,21 @@ build-backend = "hatchling.build"
 
 [project]
 name = "whichref"
-version = "0.1.0"
+version = "0.1.1"
 description = "Compare sequencing reads against a set of references"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
 authors = [{ name = "Terry", email = "terence.jones@charite.de" }]
+classifiers = [
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Programming Language :: Python :: 3.15",
+    "Operating System :: OS Independent",
+]
 dependencies = [
     "numpy>=2.4.6",
     "plotly>=7.2.0",
