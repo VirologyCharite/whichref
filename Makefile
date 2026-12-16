@@ -23,17 +23,6 @@ clean:
 clobber: clean
 	rm -fr .nox
 
-# Manual fallback. The preferred way to publish is to push a vX.Y.Z tag,
-# which triggers .github/workflows/publish.yml to run the test suite (via
-# nox, across every supported Python version) and then build and publish
-# via PyPI Trusted Publishing. This target needs a PyPI token configured
-# locally (e.g. via UV_PUBLISH_TOKEN) since trusted publishing only works
-# from within the configured GitHub Actions workflow.
-upload:
-	rm -fr dist
-	uv build
-	uv publish dist/*
-
 # Bump the version in pyproject.toml (and re-lock uv.lock) without
 # committing, tagging, or pushing anything. After running one of these,
 # review the diff, commit it, then tag and push to trigger a release:
