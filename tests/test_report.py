@@ -427,8 +427,8 @@ def test_write_cluster_report_with_reference_metadata(tmp_path: Path) -> None:
 
     # refA is in the metadata file -> cluster 1's table gets the columns,
     # placed right after the Reference column.
-    assert "<th rowspan=\"2\">species</th>" in cluster1_html
-    assert "<th rowspan=\"2\">genome_size</th>" in cluster1_html
+    assert '<th rowspan="2">species</th>' in cluster1_html
+    assert '<th rowspan="2">genome_size</th>' in cluster1_html
     assert "<td>E. coli</td>" in cluster1_html
     assert '<td class="mono">4600000</td>' in cluster1_html
     reference_index = cluster1_html.index("<td>refA</td>")

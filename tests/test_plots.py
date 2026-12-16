@@ -229,9 +229,7 @@ def test_write_coverage_dot_plot_falls_back_to_histogram_past_cap(
 
 
 def test_write_coverage_dot_plot_stays_under_cap_uses_lines(tmp_path: Path) -> None:
-    rows = [
-        (f"r{i}", 1, 5, True) for i in range(MAX_INDIVIDUAL_READS_FOR_DOT_PLOT)
-    ]
+    rows = [(f"r{i}", 1, 5, True) for i in range(MAX_INDIVIDUAL_READS_FOR_DOT_PLOT)]
     output_path = tmp_path / "coverage" / "refA.html"
     write_coverage_dot_plot("refA", rows, 10, output_path)
     html = output_path.read_text()
@@ -248,9 +246,7 @@ def test_write_coverage_thumbnail_creates_file(tmp_path: Path) -> None:
 def test_write_coverage_thumbnail_falls_back_to_histogram_past_cap(
     tmp_path: Path,
 ) -> None:
-    rows = [
-        (f"r{i}", 1, 5, True) for i in range(MAX_INDIVIDUAL_READS_FOR_DOT_PLOT + 1)
-    ]
+    rows = [(f"r{i}", 1, 5, True) for i in range(MAX_INDIVIDUAL_READS_FOR_DOT_PLOT + 1)]
     output_path = tmp_path / "coverage" / "refA.png"
     write_coverage_thumbnail(rows, 10, output_path)
     assert output_path.is_file()

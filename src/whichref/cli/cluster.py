@@ -181,8 +181,7 @@ def run_cluster(args: argparse.Namespace) -> None:
                 )
             if summary["unmatched"]:
                 print(
-                    f"  {len(summary['unmatched'])} references with no "
-                    "matching reads"
+                    f"  {len(summary['unmatched'])} references with no matching reads"
                 )
 
     write_cluster_report(

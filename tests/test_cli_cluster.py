@@ -469,7 +469,7 @@ def test_run_cluster_with_reference_metadata(tmp_path: Path) -> None:
     run_cluster(args)
 
     html = (working_dir / "clusters" / "index.html").read_text()
-    assert "<th rowspan=\"2\">species</th>" in html
-    assert "<th rowspan=\"2\">genome_size</th>" in html
+    assert '<th rowspan="2">species</th>' in html
+    assert '<th rowspan="2">genome_size</th>' in html
     assert "<td>E. coli</td>" in html
     assert '<td class="mono">4600000</td>' in html

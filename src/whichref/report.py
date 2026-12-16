@@ -29,6 +29,7 @@ def _renumber_subtraction_text(text: str) -> str:
         lambda match: f"cluster {int(match.group(1)) + 1}", text
     )
 
+
 _PAGE_TEMPLATE = """\
 <!doctype html>
 <html lang="en">
@@ -182,11 +183,11 @@ def _render_member_row(
         else ""
     )
     read_count_cell = _stacked_cell(
-        f'{member["read_count"]:,}', f'{member["original_read_count"]:,}', show_split
+        f"{member['read_count']:,}", f"{member['original_read_count']:,}", show_split
     )
     breadth_cell = _stacked_cell(
-        f'{member["coverage_breadth"]:.1f}',
-        f'{member["original_coverage_breadth"]:.1f}',
+        f"{member['coverage_breadth']:.1f}",
+        f"{member['original_coverage_breadth']:.1f}",
         show_split,
     )
     min_cell = _stacked_cell(
@@ -196,18 +197,18 @@ def _render_member_row(
         member["coverage_max"], member["original_coverage_max"], show_split
     )
     mean_cell = _stacked_cell(
-        f'{member["coverage_mean"]:.1f}',
-        f'{member["original_coverage_mean"]:.1f}',
+        f"{member['coverage_mean']:.1f}",
+        f"{member['original_coverage_mean']:.1f}",
         show_split,
     )
     median_cell = _stacked_cell(
-        f'{member["coverage_median"]:.1f}',
-        f'{member["original_coverage_median"]:.1f}',
+        f"{member['coverage_median']:.1f}",
+        f"{member['original_coverage_median']:.1f}",
         show_split,
     )
     sd_cell = _stacked_cell(
-        f'{member["coverage_sd"]:.1f}',
-        f'{member["original_coverage_sd"]:.1f}',
+        f"{member['coverage_sd']:.1f}",
+        f"{member['original_coverage_sd']:.1f}",
         show_split,
     )
     return (
@@ -315,7 +316,7 @@ def _render_zero_after_subtraction(entries: list[ZeroReadEntry]) -> str:
         for entry in entries
     )
     table = (
-        '<table><thead><tr>'
+        "<table><thead><tr>"
         '<th data-sort="text">Reference<span class="sort-icon"></span></th>'
         '<th class="mono" data-sort="number">Original read count'
         '<span class="sort-icon"></span></th>'

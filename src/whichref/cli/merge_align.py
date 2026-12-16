@@ -81,8 +81,7 @@ def run_merge_align(args: argparse.Namespace) -> None:
 
     if not check_samtools_available():
         print(
-            "error: 'samtools' is required (for merging) but was not found "
-            "on PATH.",
+            "error: 'samtools' is required (for merging) but was not found on PATH.",
             file=sys.stderr,
         )
         raise SystemExit(1)

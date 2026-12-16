@@ -97,9 +97,7 @@ def _build_units(
     units = [ReadsUnit(r1, r2) for r1, r2 in zip(reads1, reads2)]
     units += [ReadsUnit(r) for r in reads]
     if not units:
-        raise ValueError(
-            "no input files given (use --reads1/--reads2 and/or --reads)"
-        )
+        raise ValueError("no input files given (use --reads1/--reads2 and/or --reads)")
     return units
 
 
@@ -135,8 +133,7 @@ def add_align_subcommand(subparsers: argparse._SubParsersAction) -> None:
         type=_existing_file_list,
         action="extend",
         default=[],
-        help="FASTQ file(s) of single-end reads. Comma-separated and/or "
-        "repeatable.",
+        help="FASTQ file(s) of single-end reads. Comma-separated and/or repeatable.",
     )
     parser.add_argument(
         "--read-group",

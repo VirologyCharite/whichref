@@ -10,9 +10,7 @@ from whichref.metadata import load_reference_metadata
 def test_load_reference_metadata(tmp_path: Path) -> None:
     path = tmp_path / "metadata.tsv"
     path.write_text(
-        "id\tspecies\tgenome_size\n"
-        "refA\tE. coli\t4600000\n"
-        "refB\tS. aureus\t2800000\n"
+        "id\tspecies\tgenome_size\nrefA\tE. coli\t4600000\nrefB\tS. aureus\t2800000\n"
     )
 
     metadata, columns, is_numeric = load_reference_metadata(path)

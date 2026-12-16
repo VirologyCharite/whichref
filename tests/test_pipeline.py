@@ -498,9 +498,10 @@ def test_merge_align_end_to_end(tmp_path: Path) -> None:
         assert summary["bam_path"] == output_dir / f"{name}.bam"
         assert summary["parquet_path"] == output_dir / f"{name}.parquet"
         assert summary["bam_path"].is_file()
-        assert summary["bam_path"].with_suffix(".bam.bai").exists() or (
-            output_dir / f"{name}.bam.bai"
-        ).is_file()
+        assert (
+            summary["bam_path"].with_suffix(".bam.bai").exists()
+            or (output_dir / f"{name}.bam.bai").is_file()
+        )
 
         frame = pl.read_parquet(summary["parquet_path"])
         assert frame.height == summary["rows"]

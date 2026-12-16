@@ -307,9 +307,7 @@ def _build_cluster_details(
                 )
         member_read_sets = (read_sets[ref] for ref in members_sorted)
         total_reads = len(frozenset().union(*member_read_sets))
-        original_member_read_sets = (
-            original_read_sets[ref] for ref in members_sorted
-        )
+        original_member_read_sets = (original_read_sets[ref] for ref in members_sorted)
         total_reads_original = len(frozenset().union(*original_member_read_sets))
         details.append(
             {

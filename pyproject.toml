@@ -9,7 +9,7 @@ description = "Compare sequencing reads against a set of references"
 readme = "README.md"
 requires-python = ">=3.11"
 license = { text = "MIT" }
-authors = [{ name = "Terry", email = "tcj25@cam.ac.uk" }]
+authors = [{ name = "Terry", email = "terence.jones@charite.de" }]
 dependencies = [
     "numpy>=2.4.6",
     "plotly>=7.2.0",
@@ -21,8 +21,23 @@ dependencies = [
 [project.scripts]
 whichref = "whichref.cli.main:main"
 
+[project.urls]
+Homepage = "https://github.com/VirologyCharite/whichref"
+"Bug Tracker" = "https://github.com/VirologyCharite/whichref/issues"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/whichref"]
 
+[tool.ruff]
+line-length = 88
+
+lint.select = ["E", "F", "W", "I"]
+
+exclude = [
+    ".git",
+    "__pycache__",
+    ".venv",
+]
+
 [dependency-groups]
-dev = ["pytest"]
+dev = ["nox", "pre-commit", "pytest", "ruff"]
