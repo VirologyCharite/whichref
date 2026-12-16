@@ -1,4 +1,17 @@
+[![PyPI](https://img.shields.io/pypi/v/whichref.svg)](https://pypi.org/project/whichref/)
+[![Python Version](https://img.shields.io/pypi/pyversions/whichref.svg)](https://pypi.org/project/whichref/)
+[![Downloads](https://img.shields.io/pypi/dm/whichref.svg)](https://pypi.org/project/whichref/)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://opensource.org/licenses/MIT)
+[![Build Status](https://github.com/VirologyCharite/whichref/actions/workflows/publish.yml/badge.svg)](https://github.com/VirologyCharite/whichref/actions/workflows/publish.yml)
+[![Ruff](https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json)](https://github.com/astral-sh/ruff)
+[![Last Commit](https://img.shields.io/github/last-commit/VirologyCharite/whichref)](https://github.com/VirologyCharite/whichref/commits/main)
+[![Open Issues](https://img.shields.io/github/issues/VirologyCharite/whichref)](https://github.com/VirologyCharite/whichref/issues)
+
 # whichref
+
+NOTE: This project is under active development and is not really ready
+for use. Any/everything may change! All the below works, but there is
+much still to do.
 
 `whichref` helps you figure out which of several candidate reference
 sequences your sequencing reads actually belong to.
